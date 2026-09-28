@@ -1,0 +1,71 @@
+"""상대 날짜 — 레퍼런스 A-1(시간 기준점 오류)이 재발하지 않는지 확인한다."""
+
+from datetime import date
+
+import pytest
+
+from ax_podcast.text.dates import (
+    find_forbidden_relative,
+    format_broadcast_date,
+    relativize,
+)
+
+BROADCAST = date(2026, 9, 29)  # 화요일
+
+
+@pytest.mark.parametrize(
+    "target,expected",
+    [
+        (date(2026, 9, 22), "지난 22일"),
+        (date(2026, 9, 30), "오는 30일"),
+        (date(2026, 8, 28), "지난달 28일"),
+        (date(2026, 7, 4), "7월 4일"),
+        (date(2025, 12, 1), "2025년 12월 1일"),
+    ],
+)
+def test_day_granularity(target, expected):
+    assert relativize(target, BROADCAST) == expected
+
+
+@pytest.mark.parametrize(
+    "target,expected",
+    [
+        (date(2026, 1, 1), "올해"),
+        (date(2025, 6, 1), "지난해"),
+        (date(2027, 3, 1), "내년"),
+        (date(2022, 3, 1), "2022년"),
+    ],
+)
+def test_year_granularity(target, expected):
+    assert relativize(target, BROADCAST, "year") == expected
+
+
+def test_month_granularity():
+    assert relativize(date(2026, 3, 1), BROADCAST, "month") == "3월"
+    assert relativize(date(2025, 3, 1), BROADCAST, "month") == "지난해 3월"
+
+
+def test_january_broadcast_crosses_year_for_prev_month():
+    """1월 방송에서 '지난달'은 작년 12월이다."""
+    assert relativize(date(2025, 12, 20), date(2026, 1, 5)) == "지난달 20일"
+
+
+def test_same_day_uses_absolute():
+    """같은 날에는 상대 표현을 쓰지 않는다."""
+    assert relativize(BROADCAST, BROADCAST) == "9월 29일"
+
+
+def test_broadcast_date_format():
+    assert format_broadcast_date(BROADCAST) == "2026년 9월 29일 화요일"
+
+
+def test_forbidden_relative_detected():
+    """레퍼런스 EP04의 '현재 26일' 유형을 잡는다."""
+    assert find_forbidden_relative("현재 26일 뉴욕시장에서는")
+    assert find_forbidden_relative("앵커는 전날 5.22%까지 올랐다고 했다")
+    assert find_forbidden_relative("3일 전에 발표됐습니다")
+
+
+def test_forbidden_relative_allowed_inside_quote():
+    """직접 인용 안에서는 허용한다 — 발언자가 그렇게 말한 것이므로."""
+    assert not find_forbidden_relative("그는 '어제 회의에서 결정했다'고 밝혔습니다")

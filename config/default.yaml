@@ -1,0 +1,52 @@
+# 둥실둥실 파이프라인 설정
+#
+# 단계별 모델 배치가 코드가 아니라 여기 있다.
+# 모델을 바꿀 때 프롬프트나 단계 로직을 건드리지 않기 위해서다.
+
+program_name: 둥실둥실
+runs_dir: runs
+
+# 단계별 모델.
+#
+# ⚠️ 생성자와 심판은 반드시 다른 모델이어야 한다.
+#    같으면 self-enhancement bias로 검출률이 "판정이 정확하다"가 아니라
+#    "자기편을 들었다"를 재는 숫자가 된다. J2 착수의 선행 조건.
+#    registry.StageProviders.assert_distinct() 가 부팅 때 확인한다.
+models:
+  p1: gemini:gemini-2.5-pro
+  p2b: gemini:gemini-2.5-pro
+  p3: gemini:gemini-2.5-pro
+  p4b: friendli:exaone-3.5-32b # 미구현 — provider 배관 필요
+  p5b: gemini:gemini-2.5-flash
+  j1: bedrock:claude-sonnet-4 # 미구현 — provider 배관 필요
+  j2: bedrock:claude-sonnet-4 # 미구현 — provider 배관 필요
+
+# 길이 예산. 목표가 아니라 리포트 기준이다.
+# 팩트카드 수가 꼭지당 Q&A 쌍 수를 정하고, 총 길이는 그 결과값이다.
+length:
+  target_seconds: [420, 600] # 7 ~ 10분
+  min_pairs: 2
+  max_pairs: 4
+  facts_per_pair: 2.0
+
+# 재시도 한도.
+retry:
+  j1_rewrite: 3 # 초과하면 사람 검토 큐
+  j2_bridge: 3 # 초과하면 "다음 소식입니다."로 폴백
+  abstain_resample: 3
+
+gates:
+  # 인트로/전환/클로징을 게이트에 포함할지.
+  # P2b에 인트로 fact_id 선언이 반영되면 true로 바꾼다.
+  # false여도 판정 자체는 돌린다 — true로 바꿨을 때 몇 건 걸릴지 미리 알기 위해.
+  intro_strict: false
+  # VIOLATION 판정만 n=3 재샘플해서 2/3 이상일 때 인정.
+  # 미탐에는 손대지 않으므로 안전성이 떨어지지 않는다.
+  # 캘리브레이션 실측 후 결정: 오탐률 2%면 불필요, 10%면 필수.
+  asymmetric_resample: false
+
+tts:
+  provider: null # 미정
+  voices:
+    ANCHOR: null
+    REPORTER: null

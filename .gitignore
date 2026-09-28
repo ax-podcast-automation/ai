@@ -216,3 +216,17 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# ── 둥실둥실 ──────────────────────────────
+
+# 파이프라인 산출물 (run_id별)
+runs/
+# SQLite, 업로드 파일
+data/
+outputs/
+# `ax-podcast schema` 로 생성. 계약 원본은 contracts/
+schemas/
+# 모델 체크포인트 — git에 넣지 않는다
+*.pt
+node_modules/
+apps/web/dist/
