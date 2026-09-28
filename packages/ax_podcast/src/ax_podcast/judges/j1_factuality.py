@@ -41,8 +41,8 @@ def verify_quote(answer: JudgeAnswer, facts: FactSet, turn_text: str) -> JudgeAn
     """
     if answer.subtype != "QUOTE_ALTERED":
         return answer
-    for card in facts.of_type("QUOTE"):
-        if card.quote and card.quote in turn_text:
+    for card in facts.quotable():
+        if card.quote in turn_text:
             return answer.model_copy(update={"verdict": "REJECTED"})
     return answer
 

@@ -36,7 +36,18 @@ TurnRole = Literal[
 # requirements_from_reference.md A-3 참고.
 BridgeRelation = Literal["shift", "contrast", "expand"]
 
-FactType = Literal["FACT", "QUOTE", "OPINION"]
+# 팩트카드의 내용이 사실인가 의견인가. 귀속 필요 여부를 정한다.
+#
+# 설계 문서는 FACT / QUOTE / OPINION 세 타입으로 썼으나, 실제 기사를 보니
+# 두 축이 직교한다. 직접 인용이면서 의견인 문장이 흔하다:
+#
+#   황인성 ... 사무총장은 "정부의 직접적인 재정 투자가 필요하다"며
+#     → 의견이므로 귀속이 필요하고(OPINION), 직접 인용이므로 문자열 대조 대상이다
+#
+# 그래서 인용 여부는 type이 아니라 FactCard.quote 필드가 담는다.
+#   type == OPINION   → Q3 UNATTRIBUTED 검사 (귀속 없이 단언하면 위반)
+#   quote is not None → Q3 QUOTE_ALTERED 검사 (문자열 대조)
+FactType = Literal["FACT", "OPINION"]
 
 Verdict = Literal["PASS", "VIOLATION", "ABSTAIN", "REJECTED"]
 

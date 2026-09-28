@@ -6,7 +6,12 @@
 없는 내용을 지어낸다. J1이 그걸 잡지만, 잡을수록 재작성 루프가 돌고
 파이프라인이 멈춘다. 그래서 길이는 목표가 아니라 **결과값**으로 둔다.
 
-    팩트카드 수 → 꼭지당 Q&A 쌍 수 → 꼭지 길이 → 에피소드 길이(예상)
+두 제약이 걸린다. 방향이 비대칭이다.
+
+    팩트 밀도  → 쌍 수의 **상한**.  넘으면 지어낸다 (FABRICATION, J1이 잡음)
+    에피소드 예산 → 그 안에서 더 **축소**.  줄이면 누락일 뿐이다 (P2c가 recall로 잡음)
+
+위로 늘리는 건 위험하고 아래로 줄이는 건 안전하다. 그래서 둘 중 작은 쪽을 쓴다.
 
 "생성을 제약해서 검증 부담을 없앤다"의 길이 버전이다.
 인용문 원문 복사 강제, P4b에 본문 미제공, topic_label 제목 단어 제한과 같은 계열.
@@ -76,6 +81,26 @@ def seconds_for_chars(chars_with_space: int) -> float:
     return chars_with_space * NON_SPACE_RATIO / CHARS_PER_SEC
 
 
+def chars_for_seconds(seconds: float) -> int:
+    return round(seconds * CHARS_PER_SEC / NON_SPACE_RATIO)
+
+
+def max_pairs_for_episode(n_articles: int) -> int:
+    """에피소드 상한 시간이 허용하는 꼭지당 쌍 수.
+
+    자료가 많을수록 기사당 분량이 줄어든다. 줄이는 건 누락이라 안전하다.
+
+        3건 → 4쌍   4건 → 3쌍   5~6건 → 2쌍
+    """
+    if n_articles <= 0:
+        return MAX_PAIRS
+    per_segment = (chars_for_seconds(TARGET_SECONDS[1]) - TEMPLATE_CHARS) / n_articles
+    for p in range(MAX_PAIRS, MIN_PAIRS, -1):
+        if segment_chars(p) <= per_segment:
+            return p
+    return MIN_PAIRS
+
+
 @dataclass(frozen=True)
 class SegmentPlan:
     article_ref: str
@@ -83,6 +108,8 @@ class SegmentPlan:
     pairs: int
     is_lead: bool
     chars: int
+    #: 팩트는 더 허용했는데 에피소드 예산이 줄인 경우. 내용 누락이 생긴다.
+    capped_from: int | None = None
 
     @property
     def seconds(self) -> float:
@@ -110,13 +137,20 @@ class EpisodePlan:
         total = round(self.seconds)
         return f"{total // 60}분 {total % 60}초"
 
+    @property
+    def capped(self) -> list[SegmentPlan]:
+        return [s for s in self.segments if s.capped_from]
+
     def advice(self) -> str | None:
-        """목표 창 밖일 때 사용자에게 보여줄 한 줄. 막지는 않는다."""
+        """사용자에게 보여줄 한 줄. 막지는 않는다."""
         lo, hi = TARGET_SECONDS
         if self.seconds < lo:
             return "자료가 담은 내용이 적어 예상보다 짧습니다. 자료를 더 추가하면 길어집니다."
         if self.seconds > hi:
             return "예상 길이가 깁니다. 자료 수를 줄이면 짧아집니다."
+        if self.capped:
+            n = len(self.capped)
+            return f"자료가 많아 기사 {n}건은 내용을 줄여 다룹니다. 자료를 줄이면 각 기사를 더 자세히 다룹니다."
         return None
 
 
@@ -126,9 +160,11 @@ def plan_episode(fact_counts: list[tuple[str, int]]) -> EpisodePlan:
     Args:
         fact_counts: [(article_ref, 팩트카드 수)] — 사용자가 정한 순서대로.
     """
+    ceiling = max_pairs_for_episode(len(fact_counts))
     segments = []
     for i, (ref, n) in enumerate(fact_counts):
-        pairs = pairs_for_facts(n)
+        wanted = pairs_for_facts(n)
+        pairs = min(wanted, ceiling)
         is_lead = i == 0
         segments.append(
             SegmentPlan(
@@ -137,6 +173,7 @@ def plan_episode(fact_counts: list[tuple[str, int]]) -> EpisodePlan:
                 pairs=pairs,
                 is_lead=is_lead,
                 chars=segment_chars(pairs, is_lead=is_lead),
+                capped_from=wanted if pairs < wanted else None,
             )
         )
     return EpisodePlan(segments=segments)

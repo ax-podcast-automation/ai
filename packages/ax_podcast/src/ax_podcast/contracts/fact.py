@@ -3,11 +3,13 @@
 파이프라인의 '닫힌 세계'다. P3는 이것만 보고 대본을 쓰고,
 J1은 이것 밖의 지식을 존재하지 않는 것으로 취급한다.
 
-`type` 필드가 장식이 아니라는 점이 중요하다.
-  OPINION  → J1 Q3 UNATTRIBUTED 검사 대상 (귀속 없이 단언하면 위반)
-  QUOTE    → QUOTE_ALTERED 코드 대조 대상 (표현 변형 금지라 문자열 비교가 성립)
-  FACT     → 귀속 요구 없음 (요구하면 대본이 `~에 따르면`으로 도배된다)
-j1_factuality.md 6장 참고.
+두 축이 직교한다. 실제 VOU 기사에서 확인됐다 — 직접 인용이면서 의견인 문장이 흔하다.
+
+  type == OPINION    → Q3 UNATTRIBUTED (귀속 없이 단언하면 위반)
+  type == FACT       → 귀속 요구 없음 (요구하면 대본이 `~에 따르면`으로 도배된다)
+  quote is not None  → Q3 QUOTE_ALTERED (표현 변형 금지라 문자열 비교가 성립)
+
+j1_factuality.md 6장 참고. 문서는 세 타입으로 썼으나 로직은 이 두 축이다.
 """
 
 from __future__ import annotations
@@ -30,11 +32,14 @@ class FactCard(BaseModel):
 
     speaker: str | None = Field(
         default=None,
-        description="QUOTE/OPINION 필수. `산업통상자원부 김OO 국장` 처럼 소속+이름+직함 풀네임",
+        description="OPINION이거나 quote가 있으면 필수. "
+        "`황인성 한국사립대학총장협의회 사무총장` 처럼 소속+이름+직함 풀네임. "
+        "첫 언급은 풀네임, 이후 `황 사무총장` 축약 (text.checks.check_name_introduction)",
     )
     quote: str | None = Field(
         default=None,
-        description="QUOTE 전용. 원문 그대로. P3가 복사를 강제받으므로 코드 대조가 가능하다",
+        description="직접 인용문 원문 그대로. type과 무관하게 붙을 수 있다. "
+        "P3가 복사를 강제받으므로 코드 대조가 가능하다",
     )
 
     source_unit_ids: list[str] = Field(
@@ -51,13 +56,24 @@ class FactCard(BaseModel):
     def _check_type_fields(self) -> FactCard:
         if not FACT_ID.match(self.fact_id):
             raise ValueError(f"fact_id 형식이 아님: {self.fact_id!r} (예: A01.F01)")
-        if self.type in ("QUOTE", "OPINION") and not self.speaker:
-            raise ValueError(f"{self.fact_id}: {self.type} 카드는 speaker가 필요하다")
-        if self.type == "QUOTE" and not self.quote:
-            raise ValueError(f"{self.fact_id}: QUOTE 카드는 quote 원문이 필요하다")
-        if self.type != "QUOTE" and self.quote:
-            raise ValueError(f"{self.fact_id}: QUOTE가 아닌 카드에 quote를 넣지 말 것")
+        if self.type == "OPINION" and not self.speaker:
+            raise ValueError(
+                f"{self.fact_id}: OPINION 카드는 speaker가 필요하다. "
+                "누가 그렇게 말했는지 없으면 방송사 판단이 된다"
+            )
+        if self.quote and not self.speaker:
+            raise ValueError(f"{self.fact_id}: 인용문이 있으면 발화자가 필요하다")
         return self
+
+    @property
+    def needs_attribution(self) -> bool:
+        """대본에서 `{주체}은 ~라고 {동사}` 형태로만 등장해야 하는가."""
+        return self.type == "OPINION"
+
+    @property
+    def is_quote_checkable(self) -> bool:
+        """QUOTE_ALTERED 코드 대조 대상인가."""
+        return self.quote is not None
 
 
 class FactSet(BaseModel):
@@ -71,6 +87,10 @@ class FactSet(BaseModel):
 
     def of_type(self, t: FactType) -> list[FactCard]:
         return [c for c in self.cards if c.type == t]
+
+    def quotable(self) -> list[FactCard]:
+        """직접 인용문을 가진 카드 — QUOTE_ALTERED 코드 대조 대상."""
+        return [c for c in self.cards if c.is_quote_checkable]
 
     def __len__(self) -> int:
         return len(self.cards)
