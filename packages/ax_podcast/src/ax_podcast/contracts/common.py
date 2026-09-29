@@ -19,7 +19,7 @@ VerifiedBy = Literal["J1", "J2", "code", "human"] | None
 
 Speaker = Literal["ANCHOR", "REPORTER"]
 
-# 레퍼런스(마이 모닝 브리핑) 턴 역할 분류.
+# 참고 레퍼런스(라디오 뉴스 브리핑) 턴 역할 분류.
 #   LEAD_Q    첫 꼭지 도입 — 이전 꼭지가 없으므로 recap/bridge 없음
 #   BRIDGE_Q  2번째 꼭지 이후 도입 — recap/bridge/headline/question 4파트
 TurnRole = Literal[

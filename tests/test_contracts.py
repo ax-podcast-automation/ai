@@ -7,7 +7,7 @@ from ax_podcast.contracts import BridgeParts, FactCard, Part, Turn
 
 
 def test_opinion_with_quote_is_allowed():
-    """직접 인용이면서 의견인 문장 — 실제 VOU 기사(교육교부금)에 나온 형태.
+    """직접 인용이면서 의견인 문장 — 실제 기사(교육교부금)에 나온 형태.
 
     type과 quote가 직교하지 않으면 이 카드를 표현할 수 없다.
     """

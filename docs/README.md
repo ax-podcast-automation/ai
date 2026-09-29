@@ -29,7 +29,7 @@ BERT salience는 버리지 않는다. **P1a(문장 점수)로 남아 P2 선택�
 | [pipeline/j2_integration.md](pipeline/j2_integration.md) | J2 통합 검증 · J3 폐기 · J4 격하 | v1.0 |
 | [pipeline/p4_merge.md](pipeline/p4_merge.md) | P4 병합·브릿지·조립 | v1.0 |
 | [pipeline/p5_normalize_prompt_draft.md](pipeline/p5_normalize_prompt_draft.md) | P5 정규화 규칙 초안 | ⚠️ 아래 참고 |
-| [reference/](reference/) | 마이 모닝 브리핑 레퍼런스 | 원본 투입 필요 |
+| [reference/](reference/) | 참고 레퍼런스 (라디오 뉴스 브리핑) | 원본 투입 필요 |
 
 ## 문서 간 알려진 불일치
 
@@ -68,7 +68,7 @@ P5b의 자유도를 구두점으로 자르면 값 보존 검증이 한 줄이 �
 **위로 늘리는 건 위험하고 아래로 줄이는 건 안전하다.** 그래서 둘 중 작은 쪽을 쓰고,
 줄였으면 사용자에게 알린다. 목표 창은 하드 게이트가 아니라 리포트 기준이다.
 
-실제 VOU 기사로 재본 결과(`tests/test_real_articles.py`):
+실제 기사로 재본 결과(`tests/test_real_articles.py`):
 
 | 자료 | 꼭지당 상한 |
 |---|---|
@@ -105,7 +105,7 @@ P5b의 자유도를 구두점으로 자르면 값 보존 검증이 한 줄이 �
 
 ### 5. 팩트카드 타입 — 두 축으로 직교화 (해결)
 
-설계 문서는 `FACT / QUOTE / OPINION` 세 타입으로 썼으나, 실제 VOU 기사에
+설계 문서는 `FACT / QUOTE / OPINION` 세 타입으로 썼으나, 실제 기사에
 **직접 인용이면서 의견인** 문장이 있다.
 
 > 황인성 한국사립대학총장협의회 사무총장은 "…정부의 직접적인 재정 투자가 필요하다"며
