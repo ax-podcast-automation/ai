@@ -16,8 +16,9 @@
 ## 파이프라인
 
 ```
-P0  자료 수집·정규화     PDF / URL → 텍스트 → 기사 분할
-P1  사실 추출            FACT / QUOTE / OPINION + 날짜 절대화
+P0  자료 정제            붙여넣은 기사 → 헤더·오염 제거 → 문장 분할
+P1a 문장 중요도          BERT salience. P2 선택의 입력
+P1b 사실 추출            팩트카드 (FACT/OPINION × 인용 여부) + 날짜 절대화
 P2a 결정론적 코드 필터
 P2b LLM 아웃라인 생성
 P2c 커버리지 검증        집합 비교 (카드 → 대본, recall)
@@ -29,7 +30,7 @@ P4b LLM 브릿지 생성
 P4c 코드 조립
 J2  통합 검증            ← 브릿지 하드 게이트
 P5  TTS 정규화           P5a 코드 + P5b LLM(구두점만)
-    → TTS
+    → TTS                Qwen3-TTS 음성 복제
 ```
 
 J3는 폐기하고 P5 내부 assert로 대체했다. J4는 상시 게이트에서 빼고
