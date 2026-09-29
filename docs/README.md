@@ -12,7 +12,10 @@
 | P3 | 대본 생성 | Gemini 대본 생성 (거의 일치) |
 
 `docs/legacy/pipeline_design_v0.md`의 P1/P2는 **구 번호**다.
-BERT salience는 버리는 게 아니라 신설계 P2a(후보 필터) 자리로 내려보내는 것을 검토 중.
+BERT salience는 버리지 않는다. **P1a(문장 점수)로 남아 P2 선택의 입력이 된다** —
+앞서 검토한 'P2a 후보 필터'안은 철회했다. 문장을 먼저 걸러내면 그 사실이
+카드로 남지 않아 대본에 쓸 수 없게 되고 P2c도 누락을 관측하지 못한다.
+자세한 것은 [pipeline/p1_facts.md](pipeline/p1_facts.md) 2장.
 체크포인트(477MB)는 git에 없다 — `각단계정보/AI/models/salience.pt`.
 
 ## 문서
@@ -21,6 +24,7 @@ BERT salience는 버리는 게 아니라 신설계 P2a(후보 필터) 자리로 
 |---|---|---|
 | [architecture.md](architecture.md) | 시스템 구조 · 왜 이렇게 나눴는가 | v1 |
 | [roadmap.md](roadmap.md) | 미결 사항과 실행 순서 | v1 |
+| [pipeline/p1_facts.md](pipeline/p1_facts.md) | P1 사실 추출 · 결정론 후처리 | v1 |
 | [pipeline/j1_factuality.md](pipeline/j1_factuality.md) | J1 사실성 Judge (Q1/Q2/Q3, 프롬프트 전문) | v3 |
 | [pipeline/j2_integration.md](pipeline/j2_integration.md) | J2 통합 검증 · J3 폐기 · J4 격하 | v1.0 |
 | [pipeline/p4_merge.md](pipeline/p4_merge.md) | P4 병합·브릿지·조립 | v1.0 |
@@ -146,8 +150,10 @@ P5b의 자유도를 구두점으로 자르면 값 보존 검증이 한 줄이 �
 
 ## 미해결
 
-- **P1 팩트카드 자체가 검증되지 않는다.** 닫힌 세계 원칙의 구조적 대가.
-  P1이 원문을 잘못 읽으면 J1은 통과시킨다. 향후 과제.
+- **P1 팩트카드에 Judge가 없다.** 닫힌 세계 원칙의 구조적 대가.
+  결정론적 후처리(숫자·인용·근거·발화자·날짜 대조)로 구멍을 좁혔다 —
+  P1 출력은 원문에서 뽑은 것이라 표현 자유도가 없어 문자열 대조가 작동한다.
+  현재는 막지 않고 기록만 한다. [pipeline/p1_facts.md](pipeline/p1_facts.md) 5장.
 - **이종 provider 배관 미구현.** J2 착수의 선행 조건. `providers/` 참고.
 - **P0 설계 없음.** 교내 매거진 PDF 한 건에 기사 여러 건 / 다단 레이아웃.
   실물 파싱 테스트가 먼저.

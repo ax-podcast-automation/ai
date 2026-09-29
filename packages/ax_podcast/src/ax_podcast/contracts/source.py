@@ -28,7 +28,7 @@ class Source(BaseModel):
 
 
 class SourceUnit(BaseModel):
-    """기사를 쪼갠 최소 단위(문장 또는 문단).
+    """기사를 쪼갠 최소 단위(문장).
 
     팩트카드가 이 id를 가리키고, 검토 화면이 '이 문장의 근거'를 보여줄 때
     되짚어 올라가는 종점이다.
@@ -37,6 +37,13 @@ class SourceUnit(BaseModel):
     unit_id: str = Field(description="A01.U003")
     text: str
     order: int
+    salience: float | None = Field(
+        default=None,
+        description="P1a(BERT)가 매긴 문장 중요도 0~1. "
+        "P2 선택의 점수 입력이다. P1b 앞에 두어 문장을 걸러내지 않는다 — "
+        "걸러낸 문장의 사실은 카드가 없어 대본에 쓸 수 없게 되고, "
+        "P2c 커버리지 검증도 없어진 카드는 모른다",
+    )
 
     @field_validator("unit_id")
     @classmethod
@@ -44,6 +51,7 @@ class SourceUnit(BaseModel):
         if not UNIT_ID.match(v):
             raise ValueError(f"unit_id 형식이 아님: {v!r} (예: A01.U003)")
         return v
+
 
 
 class Article(BaseModel):

@@ -45,8 +45,19 @@ gates:
   # 캘리브레이션 실측 후 결정: 오탐률 2%면 불필요, 10%면 필수.
   asymmetric_resample: false
 
+# TTS — legacy/tts/generate_podcast.py 의 실제 구현에서 가져왔다.
+#
+# ⚠️ 문장 단위로 쪼개서 생성하지 않는다. 쪼개면 흐름이 끊겨 부자연스러워진다.
+#    P4c의 render_group(같은 화자가 연속하는 턴)을 묶어 한 번에 넘긴다.
 tts:
-  provider: null # 미정
+  provider: qwen3-tts
+  model: Qwen/Qwen3-TTS-12Hz-0.6B-Base
+  language: Korean
+  x_vector_only_mode: true
+  # 참조 오디오는 16kHz 모노로 변환해서 넣는다. 스테레오면 음질이 깨진다.
+  ref_sample_rate: 16000
+  ref_channels: 1
+  turn_pause_ms: 800
   voices:
-    ANCHOR: null
-    REPORTER: null
+    ANCHOR: legacy/tts/anchor_sample.mp3
+    REPORTER: legacy/tts/reporter2_sample.mp3
