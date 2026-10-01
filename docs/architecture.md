@@ -3,13 +3,18 @@
 ## 1. 경계 — 파이프라인은 웹을 모른다
 
 ```
-packages/ax_podcast/          FastAPI·DB·HTTP를 import하지 않는다
-packages/ax_podcast_service/  ax_podcast를 호출만 한다
-apps/web/
+ax-podcast-ai    FastAPI·DB·HTTP를 import하지 않는다   ← 이 레포
+ax-podcast-api   ax-podcast 를 pip로 받아 호출만 한다
+ax-podcast-web   schemas/*.json 과 HTTP 만 안다
 ```
 
 캘리브레이션 숫자(Kappa·검출률·오탐률)는 웹 없이 수백 번 돌려야 나온다.
 서버를 띄워야 실험이 되면 실험 속도가 죽고, 발표 숫자가 안 나온다.
+
+이 경계는 원래 한 레포 안의 디렉터리 규칙이었고, 지키겠다는 약속일 뿐이었다.
+레포를 가르면서 강제가 됐다 — 마감이 급해도 서비스가 파이프라인 내부 함수를
+곁눈질할 방법이 없다. **검증으로 잡기보다 생성을 제약한다**를 레포 구조에
+적용한 것이고, 대가는 계약을 레포 밖으로 배달해야 한다는 것이다(2장).
 
 ```bash
 python -m ax_podcast run --manifest manifest.json   # 서버 없이
@@ -27,6 +32,10 @@ ax-podcast schema --out schemas/    # → 프론트 타입 생성 소스
 ```
 
 계약이 동결되면 파이프라인이 안 돌아도 프론트를 목업 데이터로 만들 수 있다.
+
+**레포가 갈린 뒤로 `schemas/` 는 빌드 산출물이 아니라 발행물이다.** gitignore에서
+빼고 커밋한다. 다른 두 레포가 태그를 찍어 가져가므로, 계약을 바꿨는데 커밋하지
+않으면 그쪽에서는 바뀐 적이 없는 것이 된다. 이게 분할의 실제 비용이다.
 
 ## 3. origin / verified_by 가 검증 범위 전체를 정의한다
 

@@ -7,7 +7,7 @@
 캘리브레이션이 이 프로젝트의 차별점이므로 여기서 타협하지 않는다.
 
 배치안:  P3 = Gemini / P4b = EXAONE(Friendli) / J1, J2 = Bedrock Claude
-config/default.yaml 에서 단계별로 갈아끼운다.
+presets/default.yaml 에서 단계별로 갈아끼운다.
 """
 
 from __future__ import annotations

@@ -1,0 +1,97 @@
+{
+  "$defs": {
+    "SourceUnit": {
+      "description": "기사를 쪼갠 최소 단위(문장).\n\n팩트카드가 이 id를 가리키고, 검토 화면이 '이 문장의 근거'를 보여줄 때\n되짚어 올라가는 종점이다.",
+      "properties": {
+        "unit_id": {
+          "description": "A01.U003",
+          "title": "Unit Id",
+          "type": "string"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "order": {
+          "title": "Order",
+          "type": "integer"
+        },
+        "salience": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "P1a(BERT)가 매긴 문장 중요도 0~1. P2 선택의 점수 입력이다. P1b 앞에 두어 문장을 걸러내지 않는다 — 걸러낸 문장의 사실은 카드가 없어 대본에 쓸 수 없게 되고, P2c 커버리지 검증도 없어진 카드는 모른다",
+          "title": "Salience"
+        }
+      },
+      "required": [
+        "unit_id",
+        "text",
+        "order"
+      ],
+      "title": "SourceUnit",
+      "type": "object"
+    }
+  },
+  "description": "기사 한 건. P1 이후 모든 단계가 이 단위로 병렬 처리된다.",
+  "properties": {
+    "article_ref": {
+      "description": "A01, A03 … 에피소드 안에서만 유일",
+      "title": "Article Ref",
+      "type": "string"
+    },
+    "source_id": {
+      "description": "어느 업로드 자료에서 나왔는가",
+      "title": "Source Id",
+      "type": "string"
+    },
+    "order": {
+      "title": "Order",
+      "type": "integer"
+    },
+    "title": {
+      "title": "Title",
+      "type": "string"
+    },
+    "body": {
+      "title": "Body",
+      "type": "string"
+    },
+    "published_at": {
+      "anyOf": [
+        {
+          "format": "date",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "상대 날짜 표현(`지난 22일`)을 코드가 계산하려면 필수. 없으면 방송일 기준으로만 계산하고 리포트에 남긴다.",
+      "title": "Published At"
+    },
+    "units": {
+      "items": {
+        "$ref": "#/$defs/SourceUnit"
+      },
+      "title": "Units",
+      "type": "array"
+    }
+  },
+  "required": [
+    "article_ref",
+    "source_id",
+    "order",
+    "title",
+    "body"
+  ],
+  "title": "Article",
+  "type": "object"
+}

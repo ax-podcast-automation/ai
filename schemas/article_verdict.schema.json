@@ -1,0 +1,154 @@
+{
+  "$defs": {
+    "JudgeAnswer": {
+      "properties": {
+        "question_id": {
+          "enum": [
+            "Q1",
+            "Q2",
+            "Q3"
+          ],
+          "title": "Question Id",
+          "type": "string"
+        },
+        "verdict": {
+          "enum": [
+            "PASS",
+            "VIOLATION",
+            "ABSTAIN",
+            "REJECTED"
+          ],
+          "title": "Verdict",
+          "type": "string"
+        },
+        "explanation": {
+          "title": "Explanation",
+          "type": "string"
+        },
+        "span": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "VIOLATION 필수. 대본에서 그대로 복사한 문자열. 요약하거나 바꿔 쓰면 후처리가 REJECTED로 기각한다",
+          "title": "Span"
+        },
+        "subtype": {
+          "anyOf": [
+            {
+              "enum": [
+                "MISATTRIBUTED",
+                "UNATTRIBUTED",
+                "QUOTE_ALTERED"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Subtype"
+        },
+        "grounding_fact_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Grounding Fact Ids",
+          "type": "array"
+        },
+        "expected_source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expected Source"
+        },
+        "expected_quote": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expected Quote"
+        }
+      },
+      "required": [
+        "question_id",
+        "verdict",
+        "explanation"
+      ],
+      "title": "JudgeAnswer",
+      "type": "object"
+    },
+    "TurnVerdict": {
+      "description": "턴 하나에 대한 세 문항의 판정 + 코드 후처리 결과.",
+      "properties": {
+        "turn_uid": {
+          "title": "Turn Uid",
+          "type": "string"
+        },
+        "attempt": {
+          "default": 1,
+          "title": "Attempt",
+          "type": "integer"
+        },
+        "answers": {
+          "items": {
+            "$ref": "#/$defs/JudgeAnswer"
+          },
+          "title": "Answers",
+          "type": "array"
+        },
+        "rejected_spans": {
+          "default": 0,
+          "description": "Judge가 대본에 없는 span을 지어낸 횟수",
+          "title": "Rejected Spans",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "turn_uid"
+      ],
+      "title": "TurnVerdict",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "article_ref": {
+      "title": "Article Ref",
+      "type": "string"
+    },
+    "attempt": {
+      "title": "Attempt",
+      "type": "integer"
+    },
+    "turns": {
+      "items": {
+        "$ref": "#/$defs/TurnVerdict"
+      },
+      "title": "Turns",
+      "type": "array"
+    }
+  },
+  "required": [
+    "article_ref",
+    "attempt"
+  ],
+  "title": "ArticleVerdict",
+  "type": "object"
+}

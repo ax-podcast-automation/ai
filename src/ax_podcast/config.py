@@ -9,7 +9,9 @@ from typing import Any
 
 import yaml
 
-DEFAULT_CONFIG = Path(__file__).resolve().parents[4] / "config" / "default.yaml"
+# 패키지 안에 둔다. 레포가 갈린 뒤 서비스는 이 패키지를 pip로 받아 쓰므로
+# 레포 루트 상대 경로로 두면 설치본에서 설정을 못 찾는다. 운영 override는 AX_CONFIG.
+DEFAULT_CONFIG = Path(__file__).resolve().parent / "presets" / "default.yaml"
 
 
 @dataclass

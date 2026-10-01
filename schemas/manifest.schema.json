@@ -1,0 +1,99 @@
+{
+  "$defs": {
+    "Source": {
+      "description": "사용자가 업로드한 자료 한 건. UI의 '추가된 자료' 한 줄에 대응한다.",
+      "properties": {
+        "source_id": {
+          "description": "S01, S02 …",
+          "title": "Source Id",
+          "type": "string"
+        },
+        "kind": {
+          "description": "pdf | url | text",
+          "title": "Kind",
+          "type": "string"
+        },
+        "order": {
+          "description": "사용자가 순서 설정 화면에서 지정한 순서, 1부터",
+          "title": "Order",
+          "type": "integer"
+        },
+        "filename": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Filename"
+        },
+        "uri": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Uri"
+        },
+        "storage_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "원본 파일의 저장 위치",
+          "title": "Storage Key"
+        }
+      },
+      "required": [
+        "source_id",
+        "kind",
+        "order"
+      ],
+      "title": "Source",
+      "type": "object"
+    }
+  },
+  "description": "에피소드 한 편의 입력 명세. 웹 UI의 1~2번 화면이 이걸 만든다.",
+  "properties": {
+    "episode_id": {
+      "title": "Episode Id",
+      "type": "string"
+    },
+    "broadcast_date": {
+      "description": "오프닝 문구와 상대 날짜 계산의 기준점",
+      "format": "date",
+      "title": "Broadcast Date",
+      "type": "string"
+    },
+    "program_name": {
+      "default": "둥실둥실",
+      "title": "Program Name",
+      "type": "string"
+    },
+    "sources": {
+      "items": {
+        "$ref": "#/$defs/Source"
+      },
+      "title": "Sources",
+      "type": "array"
+    }
+  },
+  "required": [
+    "episode_id",
+    "broadcast_date"
+  ],
+  "title": "Manifest",
+  "type": "object"
+}

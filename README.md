@@ -54,30 +54,43 @@ P5 규칙 개발용 일회성 측정 도구로 뒀다. **Judge는 둘이고 나�
 
 ## 구조
 
+이 레포는 **파이프라인 하나**다. 서비스와 웹은 별도 레포다.
+
 ```
-packages/
-  ax_podcast/          파이프라인 라이브러리 + CLI. 웹을 모른다
-  ax_podcast_service/  FastAPI + SQLite. 파이프라인을 호출만 한다
-apps/web/              프론트엔드
-config/default.yaml    단계별 모델 배치 · 임계값
+src/ax_podcast/
+  contracts/           pydantic 계약 — 단일 출처
+  stages/              P0~P5
+  judges/              J1 · J2
+  text/                결정론 유틸 (길이예산 · 날짜 · 검사)
+  providers/           모델 추상 + assert_distinct()
+  presets/default.yaml 단계별 모델 배치 · 임계값
+schemas/               계약에서 생성. 다른 두 레포가 소비하는 발행물
 docs/                  설계 문서
 evals/                 캘리브레이션 자산 (발표 산출물)
 legacy/                구 파이프라인 (BERT salience + SBERT/MMR)
 ```
 
+| 레포 | 역할 |
+|---|---|
+| **ax-podcast-ai** (여기) | 파이프라인 라이브러리 + CLI. 웹을 모른다 |
+| ax-podcast-api | FastAPI + SQLite. 이 패키지를 pip로 받아 호출만 한다 |
+| ax-podcast-web | Vite + React. `schemas/` 에서 타입을 뽑는다 |
+
 **파이프라인이 웹을 모르는 것이 중요하다.** 캘리브레이션 숫자는 수백 번 돌려야
-나오는데, 그때마다 서버를 띄워야 하면 실험 속도가 죽는다.
+나오는데, 그때마다 서버를 띄워야 하면 실험 속도가 죽는다. 레포를 가른 것은
+이 경계를 약속이 아니라 구조로 만들기 위해서다 — 여기서 FastAPI를 import하는
+코드는 애초에 컴파일되지 않는다.
 
 ## 시작하기
 
 ```bash
-pip install -e ".[service,dev]"
+pip install -e ".[dev]"
 
 # 에피소드 길이 예상
 ax-podcast estimate --sources 4
 ax-podcast estimate --facts 6 5 7 6
 
-# 계약에서 JSON Schema 생성 (프론트 타입 소스)
+# 계약에서 JSON Schema 생성 — 바뀌면 커밋한다 (다른 두 레포가 읽는다)
 ax-podcast schema --out schemas/
 
 pytest

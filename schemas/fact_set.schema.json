@@ -1,0 +1,100 @@
+{
+  "$defs": {
+    "FactCard": {
+      "properties": {
+        "fact_id": {
+          "description": "A01.F01",
+          "title": "Fact Id",
+          "type": "string"
+        },
+        "article_ref": {
+          "title": "Article Ref",
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "FACT",
+            "OPINION"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "text": {
+          "description": "방송용으로 확정된 형태. 반올림·단위환산은 여기서 끝난다",
+          "title": "Text",
+          "type": "string"
+        },
+        "speaker": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "OPINION이거나 quote가 있으면 필수. `황인성 한국사립대학총장협의회 사무총장` 처럼 소속+이름+직함 풀네임. 첫 언급은 풀네임, 이후 `황 사무총장` 축약 (text.checks.check_name_introduction)",
+          "title": "Speaker"
+        },
+        "quote": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "직접 인용문 원문 그대로. type과 무관하게 붙을 수 있다. P3가 복사를 강제받으므로 코드 대조가 가능하다",
+          "title": "Quote"
+        },
+        "source_unit_ids": {
+          "description": "이 카드가 어느 원문 문장에서 나왔는가. 검토 화면의 근거 표시 종점",
+          "items": {
+            "type": "string"
+          },
+          "title": "Source Unit Ids",
+          "type": "array"
+        },
+        "absolute_dates": {
+          "description": "원문의 상대 표현(`지난 4일`)을 절대 날짜로 정규화한 결과. 대본의 상대 표현은 여기서 코드가 다시 만든다 (text.dates.relativize)",
+          "items": {
+            "format": "date",
+            "type": "string"
+          },
+          "title": "Absolute Dates",
+          "type": "array"
+        }
+      },
+      "required": [
+        "fact_id",
+        "article_ref",
+        "type",
+        "text"
+      ],
+      "title": "FactCard",
+      "type": "object"
+    }
+  },
+  "description": "기사 한 건의 팩트카드 전체. J1 프롬프트의 프리픽스가 되는 단위다.",
+  "properties": {
+    "article_ref": {
+      "title": "Article Ref",
+      "type": "string"
+    },
+    "cards": {
+      "items": {
+        "$ref": "#/$defs/FactCard"
+      },
+      "title": "Cards",
+      "type": "array"
+    }
+  },
+  "required": [
+    "article_ref"
+  ],
+  "title": "FactSet",
+  "type": "object"
+}
