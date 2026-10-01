@@ -84,7 +84,7 @@ P3=Gemini / P4b=EXAONE(Friendli) / J1,J2=Bedrock Claude.
 ## 웹
 
 계약이 동결됐으므로 지금 병행 착수 가능하다. 다만 순서는 파이프라인이 먼저다.
-자세한 것은 `ax-podcast-web` 레포의 README.
+자세한 것은 `frontend` 레포의 README.
 
 ## 넣지 않은 것
 

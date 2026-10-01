@@ -3,9 +3,9 @@
 ## 1. 경계 — 파이프라인은 웹을 모른다
 
 ```
-ax-podcast-ai    FastAPI·DB·HTTP를 import하지 않는다   ← 이 레포
-ax-podcast-api   ax-podcast 를 pip로 받아 호출만 한다
-ax-podcast-web   schemas/*.json 과 HTTP 만 안다
+ai        FastAPI·DB·HTTP를 import하지 않는다   ← 이 레포
+backend   ax-podcast 를 pip로 받아 호출만 한다
+frontend  schemas/*.json 과 HTTP 만 안다
 ```
 
 캘리브레이션 숫자(Kappa·검출률·오탐률)는 웹 없이 수백 번 돌려야 나온다.

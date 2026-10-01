@@ -72,9 +72,9 @@ legacy/                구 파이프라인 (BERT salience + SBERT/MMR)
 
 | 레포 | 역할 |
 |---|---|
-| **ax-podcast-ai** (여기) | 파이프라인 라이브러리 + CLI. 웹을 모른다 |
-| ax-podcast-api | FastAPI + SQLite. 이 패키지를 pip로 받아 호출만 한다 |
-| ax-podcast-web | Vite + React. `schemas/` 에서 타입을 뽑는다 |
+| **ai** (여기) | 파이프라인 라이브러리 + CLI. 웹을 모른다 |
+| backend | FastAPI + SQLite. 이 패키지를 pip로 받아 호출만 한다 |
+| frontend | Vite + React. `schemas/` 에서 타입을 뽑는다 |
 
 **파이프라인이 웹을 모르는 것이 중요하다.** 캘리브레이션 숫자는 수백 번 돌려야
 나오는데, 그때마다 서버를 띄워야 하면 실험 속도가 죽는다. 레포를 가른 것은
