@@ -230,6 +230,25 @@ def render_plan(outline: dict) -> str:
     return "\n".join(lines)
 
 
+def headline_rule(is_lead: bool) -> str:
+    """첫 꼭지의 headline 은 더 넓게 쓴다.
+
+    설계 문서(p4_merge.md 3.1)는 첫 기사에 `lead_summary` 라는 별도 필드를 두고
+    "P3 시점에는 어느 기사가 첫 번째인지 모르므로 모두 생성하고 P4c가 하나만 쓴다"고
+    했다. **그 전제가 틀렸다** — 순서는 사용자가 정해 manifest 에 들어오고
+    `Article.order` 로 여기까지 온다.
+
+    그래서 별도 필드를 만들지 않고 첫 꼭지 headline 을 2~3문장으로 쓴다.
+    버려질 요약을 J1이 판정하는 낭비도, 건너뛰어서 생기는 검증 구멍도 없다.
+    """
+    if is_lead:
+        return (
+            "이 꼭지는 **에피소드의 첫 소식**입니다. 2~3문장으로 쓰고, "
+            "청취자가 이 소식의 크기를 먼저 알 수 있게 하십시오."
+        )
+    return "1~2문장으로 쓰십시오."
+
+
 def opinion_rule(facts: FactSet) -> str:
     """의견 카드 유무를 프롬프트에 명시한다.
 
@@ -602,6 +621,7 @@ def draft(
         cards=cards,
         plan=render_plan(outline),
         opinion_rule=opinion_rule(facts),
+        headline_rule=headline_rule(is_lead),
     )
     # 카드 블록을 프리픽스로 둔다. 재작성 때 같은 블록을 다시 보내므로 캐시가 걸린다.
     response = provider.complete(

@@ -10,7 +10,8 @@
 
 【 만드는 것 】
 
-  headline   앵커가 이 소식을 소개하는 1~2문장. 반드시 fact_ids 를 답니다
+  headline   앵커가 이 소식을 소개하는 문장. 반드시 fact_ids 를 답니다
+             {headline_rule}
   question   앵커의 첫 질문 1문장
   그 뒤로 answer / followup 을 번갈아 {pairs}쌍
 
