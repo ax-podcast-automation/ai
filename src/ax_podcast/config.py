@@ -36,6 +36,24 @@ class GateConfig:
 
 
 @dataclass
+class SelectionConfig:
+    """P2a 선택. 실기사 4건이 전부 예산보다 길어 압축이 기본 상황이다.
+
+    `similarity` 기본값이 `lexical` 인 것은 의도다. P2a는 설계상 결정론적 코드
+    필터이고, 임베딩 모델을 기본으로 깔면 체크포인트 없는 환경에서 P2까지 멈춘다.
+    """
+
+    #: 꼭지당 화자 수. 5분 꼭지에 12명 풀네임 소개는 불가능하다.
+    max_speakers: int = 3
+    #: 1.0이면 중요도만, 0이면 다양성만 본다.
+    mmr_lambda: float = 0.6
+    similarity: str = "lexical"
+    embedding_model: str = "jhgan/ko-sroberta-multitask"
+    #: P2c recall 기준값. 1.0이면 고른 카드가 전부 실려야 한다.
+    coverage_threshold: float = 1.0
+
+
+@dataclass
 class SalienceConfig:
     """P1a 체크포인트. 477MB라 git에 없고 경로가 환경마다 다르다.
 
@@ -59,6 +77,7 @@ class Config:
     length: LengthConfig = field(default_factory=LengthConfig)
     retry: RetryConfig = field(default_factory=RetryConfig)
     gates: GateConfig = field(default_factory=GateConfig)
+    selection: SelectionConfig = field(default_factory=SelectionConfig)
     salience: SalienceConfig = field(default_factory=SalienceConfig)
     tts: dict[str, Any] = field(default_factory=dict)
 
@@ -79,6 +98,7 @@ class Config:
             ),
             retry=RetryConfig(**raw.get("retry", {})),
             gates=GateConfig(**raw.get("gates", {})),
+            selection=SelectionConfig(**raw.get("selection", {})),
             salience=_salience_config(raw.get("salience", {})),
             tts=raw.get("tts", {}),
         )

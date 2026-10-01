@@ -35,11 +35,12 @@
 
 ## 다음 — 미지수가 가장 큰 것부터
 
-### 1. P0 정제 (완료) / 문장 분할 ⬅ 여기서 시작
+### 1. P0 정제 · 문장 분할 (완료)
 
 - [x] `parse()` — CMS 헤더 분리, 이미지·캡션 제거, 소제목 수집, 편집자주 분리
 - [x] 실제 기사 4건으로 검증 (`tests/test_p0_ingest.py`)
-- [ ] `split_units()` 한국어 문장 경계
+- [x] `split_units()` 한국어 문장 경계 — 예외 다섯 (소수점·줄임표·괄호·인용 안·닫는 따옴표 뒤 조사)
+- [x] `ingest()` 발행일 출처 추적 (header → user → 방송일 가정 + 경고)
 
 문장 분할의 예외가 실물에서 확인됐다.
 
@@ -56,10 +57,13 @@ FACT / QUOTE / OPINION 타입 라벨. **Q3 전체가 여기 매달려 있다.**
 타입이 없으면 UNATTRIBUTED도 QUOTE_ALTERED도 판정 자체가 불가능하다.
 원문의 상대 표현을 절대 날짜로 정규화하는 것도 여기.
 
-### 3. P2b 인트로 fact_id 선언
+### 3. P2b 인트로 fact_id 선언 (완료)
 
-안 하면 4번이 헛돈다. 현재 J1이 `intro_strict: false`로 인트로를 게이트에서 빼고 있고,
-그 상태로 오탐률을 재면 `true`로 바꾼 뒤 숫자가 무효가 된다.
+- [x] P2b가 `intro.fact_ids` 를 선언한다. 모델이 비우면 코드가 첫 beat 카드로 채우고
+      `OutlineReport.intro_repaired` 에 남긴다 — 선언이 **항상** 있다
+- [x] `gates.intro_strict: true` 로 올렸다. 플래그는 before/after 비교용으로 남긴다
+- [x] `topic_label` 생성도 P2b로 옮겼다 (docs/README.md 6번). P4a가 코드 단계라는
+      성격이 유지되고 기사당 LLM 호출이 하나 줄어든다
 
 ### 4. 요소수 케이스 재실행
 

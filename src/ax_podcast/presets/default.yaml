@@ -60,6 +60,18 @@ retry:
   j2_bridge: 3 # 초과하면 "다음 소식입니다."로 폴백
   abstain_resample: 3
 
+# P2a 선택. 실기사 4건이 전부 꼭지 예산보다 길어 압축이 기본 상황이다.
+# 종말시계는 낭독만 8분으로 목표 에피소드 전체보다 길다.
+#
+# similarity 기본값이 lexical 인 것은 의도다 — P2a는 설계상 결정론적 코드 필터이고,
+# 임베딩 모델(legacy/selection 의 SBERT)을 기본으로 깔면 체크포인트 없는 환경에서
+# P2까지 같이 멈춘다. 필요하면 embedding 으로 켠다.
+selection:
+  max_speakers: 3 # 5분 꼭지에 12명 풀네임 소개는 불가능하다
+  mmr_lambda: 0.6
+  similarity: lexical # lexical | embedding
+  coverage_threshold: 1.0
+
 # P1a 문장 중요도. 직접 학습한 체크포인트(477MB)는 git에 없다.
 # 경로가 기기마다 다르므로 환경변수 AX_SALIENCE_CHECKPOINT 로도 받는다.
 #
@@ -73,9 +85,14 @@ salience:
 
 gates:
   # 인트로/전환/클로징을 게이트에 포함할지.
-  # P2b에 인트로 fact_id 선언이 반영되면 true로 바꾼다.
-  # false여도 판정 자체는 돌린다 — true로 바꿨을 때 몇 건 걸릴지 미리 알기 위해.
-  intro_strict: false
+  #
+  # P2b가 인트로 fact_id 를 선언하게 되어 true 로 올렸다
+  # (j1_factuality.md 13장 INTRO 임시 플래그 해소). 선언이 없으면 J1이 헤드라인
+  # 요약을 근거 없음으로 걸고, 그 상태로 잰 오탐률은 게이트를 조이는 순간 무효가 된다.
+  #
+  # 플래그 자체는 남긴다. before/after 비교에 쓴다 — 선언 도입으로 인트로 오탐이
+  # 몇 건에서 몇 건으로 줄었는지가 발표에 넣을 숫자다.
+  intro_strict: true
   # VIOLATION 판정만 n=3 재샘플해서 2/3 이상일 때 인정.
   # 미탐에는 손대지 않으므로 안전성이 떨어지지 않는다.
   # 캘리브레이션 실측 후 결정: 오탐률 2%면 불필요, 10%면 필수.
