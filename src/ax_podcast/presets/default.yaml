@@ -12,14 +12,23 @@ runs_dir: runs
 #    같으면 self-enhancement bias로 검출률이 "판정이 정확하다"가 아니라
 #    "자기편을 들었다"를 재는 숫자가 된다. J2 착수의 선행 조건.
 #    registry.StageProviders.assert_distinct() 가 부팅 때 확인한다.
+#
+# 키는 환경변수에서 온다. 레포에 넣지 않는다.
+#   gemini    GEMINI_API_KEY
+#   friendli  FRIENDLI_TOKEN   (주소를 바꾸려면 FRIENDLI_BASE_URL)
+#   bedrock   AWS 기본 자격증명 체인 + AWS_REGION
+#
+# 네트워크 없이 배선만 확인하려면 `fake` 로 갈아끼운다. 캘리브레이션 숫자는
+# 나오지 않지만 배관이 끊긴 자리는 즉시 드러난다.
+#   p3: {provider: fake, model: fake-p3, response: '{"turns": []}'}
 models:
   p1: gemini:gemini-2.5-pro
   p2b: gemini:gemini-2.5-pro
   p3: gemini:gemini-2.5-pro
-  p4b: friendli:exaone-3.5-32b # 미구현 — provider 배관 필요
+  p4b: friendli:exaone-3.5-32b
   p5b: gemini:gemini-2.5-flash
-  j1: bedrock:claude-sonnet-4 # 미구현 — provider 배관 필요
-  j2: bedrock:claude-sonnet-4 # 미구현 — provider 배관 필요
+  j1: bedrock:claude-sonnet-4
+  j2: bedrock:claude-sonnet-4
 
 # 길이 예산. 목표가 아니라 리포트 기준이다.
 # 팩트카드 수가 꼭지당 Q&A 쌍 수를 정하고, 총 길이는 그 결과값이다.

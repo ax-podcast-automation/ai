@@ -70,11 +70,19 @@ FACT / QUOTE / OPINION 타입 라벨. **Q3 전체가 여기 매달려 있다.**
 - 비대칭 재샘플 도입 여부 (오탐률 2%면 불필요, 10%면 필수)
 - 13% 통과율 추정이 현실인지 (문항당 오탐 5% 가정에서 나온 값)
 
-### 5. 이종 provider 배관
+### 5. 이종 provider 배관 (구현 완료 / 실호출 미검증)
 
 P3=Gemini / P4b=EXAONE(Friendli) / J1,J2=Bedrock Claude.
-**J2 착수의 하드 블로커.** 설계 문제가 아니라 배관이지만, 없으면 결과를 발표에 못 쓴다.
-코드층인 J2 C1·C2는 이것 없이도 착수 가능하다.
+**J2 착수의 하드 블로커였다.** 설계 문제가 아니라 배관이지만, 없으면 결과를 발표에 못 쓴다.
+
+- [x] `gemini` `bedrock` `friendli`(OpenAI 호환) `openai` 등록. SDK import는 호출 시점까지 미룬다
+- [x] 프리픽스 캐싱을 벤더별 기구에 연결 — Gemini는 암묵적(앞 블록 고정),
+      Bedrock은 명시적 `cachePoint`, 호환 스택은 앞 메시지 고정
+- [x] `fake` provider — 네트워크·키 없이 파이프라인 배선이 돌아야 한다
+- [x] `assert_distinct()` 가 실제로 막는지 테스트 (`tests/test_providers.py`)
+- [ ] **실제 키로 단계별 1회 호출 검증.** Friendli 주소는 기본값이고
+      `FRIENDLI_BASE_URL` 로 갈아끼운다 — 서버리스/전용 엔드포인트가 다르다
+- [ ] Bedrock 모델 id(`claude-sonnet-4`)는 자리표시자다. 리전별 실제 modelId로 교체
 
 ### 6. P1 카드 오류율 표본 1건
 
