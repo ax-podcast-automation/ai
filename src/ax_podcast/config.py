@@ -36,6 +36,22 @@ class GateConfig:
 
 
 @dataclass
+class SalienceConfig:
+    """P1a 체크포인트. 477MB라 git에 없고 경로가 환경마다 다르다.
+
+    `required: False` 면 없을 때 건너뛰고 리포트에 남긴다 — 사실성 검증은 그대로
+    돌아야 한다. 발표용 측정에서는 True로 두어 조용한 품질 저하를 막는다.
+    """
+
+    checkpoint: Path | None = None
+    encoder: str = "klue/bert-base"
+    max_token_length: int = 128
+    max_sentences: int = 128
+    device: str | None = None
+    required: bool = False
+
+
+@dataclass
 class Config:
     program_name: str = "둥실둥실"
     runs_dir: Path = Path("runs")
@@ -43,6 +59,7 @@ class Config:
     length: LengthConfig = field(default_factory=LengthConfig)
     retry: RetryConfig = field(default_factory=RetryConfig)
     gates: GateConfig = field(default_factory=GateConfig)
+    salience: SalienceConfig = field(default_factory=SalienceConfig)
     tts: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
@@ -62,5 +79,18 @@ class Config:
             ),
             retry=RetryConfig(**raw.get("retry", {})),
             gates=GateConfig(**raw.get("gates", {})),
+            salience=_salience_config(raw.get("salience", {})),
             tts=raw.get("tts", {}),
         )
+
+
+def _salience_config(raw: dict[str, Any]) -> SalienceConfig:
+    """체크포인트 경로는 환경변수로도 받는다 — 기기마다 다르고 레포에 적을 값이 아니다."""
+    raw = dict(raw)
+    # pop을 먼저 한다. `or` 뒤에 두면 환경변수가 있을 때 단축평가로 키가 남아
+    # 중복 인자가 된다.
+    from_file = raw.pop("checkpoint", None)
+    checkpoint = os.getenv("AX_SALIENCE_CHECKPOINT") or from_file
+    return SalienceConfig(
+        checkpoint=Path(os.path.expanduser(checkpoint)) if checkpoint else None, **raw
+    )

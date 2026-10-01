@@ -60,6 +60,17 @@ retry:
   j2_bridge: 3 # 초과하면 "다음 소식입니다."로 폴백
   abstain_resample: 3
 
+# P1a 문장 중요도. 직접 학습한 체크포인트(477MB)는 git에 없다.
+# 경로가 기기마다 다르므로 환경변수 AX_SALIENCE_CHECKPOINT 로도 받는다.
+#
+# 없으면 건너뛰고 리포트에 남긴다 — P2 선택이 원문 순서 폴백으로 내려가지만
+# 사실성 검증은 그대로 돈다. 발표용 측정에서는 required: true 로 두어
+# 조용한 품질 저하를 막는다.
+salience:
+  checkpoint: null
+  encoder: klue/bert-base
+  required: false
+
 gates:
   # 인트로/전환/클로징을 게이트에 포함할지.
   # P2b에 인트로 fact_id 선언이 반영되면 true로 바꾼다.

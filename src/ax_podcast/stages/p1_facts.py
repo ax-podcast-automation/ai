@@ -36,7 +36,9 @@ import re
 from dataclasses import dataclass, field
 from datetime import date
 
+from ..config import SalienceConfig
 from ..contracts import Article, FactCard, FactSet
+from ..salience import SalienceReport, SalienceScorer, apply_salience
 from ..text import names
 
 #: 카드와 원문을 대조할 때 쓰는 숫자 토큰. `20.7` `3,247` `85` `2026`
@@ -170,12 +172,74 @@ def is_outlook_sentence(text: str) -> bool:
     return bool(OUTLOOK_TAIL.search(text))
 
 
-def score_salience(article: Article) -> Article:
-    """P1a — 문장별 중요도. 기존 학습 모델(klue/bert-base + 문장간 transformer).
+def score_salience(
+    article: Article,
+    config: SalienceConfig | None = None,
+    *,
+    scorer: SalienceScorer | None = None,
+) -> tuple[Article, SalienceReport]:
+    """P1a — 문장별 중요도. 직접 학습한 모델(klue/bert-base + 문장간 transformer).
 
     점수를 매기기만 하고 문장을 버리지 않는다. 버리면 그 사실이 영원히 사라진다.
+
+    체크포인트(477MB)·transformers·토크나이저 중 하나라도 없으면 **건너뛰고
+    리포트에 남긴다.** 멈추면 사실성 검증까지 같이 멈추는데, 그게 이 파이프라인의
+    본체다. 조용한 품질 저하를 막아야 하는 측정에서는 `salience.required: true`.
+
+    Args:
+        scorer: 미리 만들어 둔 채점기. 에피소드 안의 기사마다 체크포인트를
+            다시 올리면 기사 수만큼 477MB를 읽는다.
     """
-    raise NotImplementedError("P1a — legacy/salience 를 이식하고 체크포인트 경로 연결")
+    config = config or SalienceConfig()
+    report = SalienceReport(article_ref=article.article_ref)
+
+    if not article.units:
+        report.skipped_reason = "문장이 없습니다 (P0 split_units 확인)"
+        return article, report
+
+    if scorer is None:
+        if not config.checkpoint:
+            report.skipped_reason = (
+                "체크포인트 경로가 없습니다 (salience.checkpoint 또는 AX_SALIENCE_CHECKPOINT)"
+            )
+        elif not config.checkpoint.exists():
+            report.skipped_reason = f"체크포인트가 없습니다: {config.checkpoint}"
+        if report.skipped_reason:
+            return _skipped(article, report, config)
+        scorer = SalienceScorer(
+            config.checkpoint,  # type: ignore[arg-type]
+            encoder=config.encoder,
+            max_token_length=config.max_token_length,
+            max_sentences=config.max_sentences,
+            device=config.device,
+        )
+
+    try:
+        scores = scorer.score([u.text for u in article.units])
+    except ImportError as e:
+        # transformers 미설치. 설치 환경 문제이고 기사 내용과 무관하다.
+        report.skipped_reason = f"의존성이 없습니다: {e}"
+        return _skipped(article, report, config)
+    except (OSError, RuntimeError) as e:
+        # 토크나이저 다운로드 실패, 체크포인트 불일치, 메모리 부족 등.
+        report.skipped_reason = f"채점 실패: {e}"
+        return _skipped(article, report, config)
+
+    report.scored = len(scores)
+    report.chunks = max(1, -(-len(scores) // scorer.max_sentences))
+    report.device = scorer.device
+    return apply_salience(article, scores), report
+
+
+def _skipped(
+    article: Article, report: SalienceReport, config: SalienceConfig
+) -> tuple[Article, SalienceReport]:
+    """건너뛴 경우. required면 여기서 멈춘다."""
+    if config.required:
+        raise RuntimeError(
+            f"{article.article_ref}: P1a 가 필요한데 돌지 못했습니다 — {report.skipped_reason}"
+        )
+    return article, report
 
 
 def extract(article: Article, broadcast_date: date) -> tuple[FactSet, ExtractionReport]:
