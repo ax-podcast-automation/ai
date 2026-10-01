@@ -28,9 +28,9 @@ Converse API에는 `response_mime_type` 이 없고, assistant 턴을 `{` 로 미
 
 from __future__ import annotations
 
-import json
 import os
 
+from ..text.jsonish import parse_object
 from .base import LLMRequest, LLMResponse, ProviderError
 
 #: 다시 걸어볼 가치가 있는 예외. 쿼터·혼잡·일시적 서버 오류.
@@ -167,27 +167,6 @@ def _is_retryable(exc: Exception) -> bool:
     return True
 
 
-def parse_json(text: str) -> dict:
-    """심판 응답을 dict로. 설명이 섞여 와도 첫 JSON 객체만 떼어낸다.
-
-    프리필로 `{` 를 강제해도 모델이 뒤에 말을 덧붙이는 경우가 있다.
-    판정 결과를 버리기 전에 한 번 더 건져본다.
-    """
-    text = text.strip()
-    try:
-        return json.loads(text)
-    except json.JSONDecodeError:
-        pass
-
-    start = text.find("{")
-    if start == -1:
-        raise ValueError(f"JSON을 찾을 수 없습니다: {text[:200]!r}")
-    depth = 0
-    for i, ch in enumerate(text[start:], start=start):
-        if ch == "{":
-            depth += 1
-        elif ch == "}":
-            depth -= 1
-            if depth == 0:
-                return json.loads(text[start : i + 1])
-    raise ValueError(f"JSON이 닫히지 않았습니다: {text[:200]!r}")
+#: 응답에서 JSON을 건지는 일은 provider 공통이라 text/ 로 옮겼다.
+#: 여기 이름은 기존 호출부를 위해 남긴다.
+parse_json = parse_object
