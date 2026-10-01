@@ -24,6 +24,7 @@ from ax_podcast.providers import (
     available,
     build,
 )
+from ax_podcast.providers.anthropic_api import AnthropicProvider
 from ax_podcast.providers.bedrock import BedrockProvider, parse_json
 from ax_podcast.providers.fake import FakeProvider
 from ax_podcast.providers.gemini import GeminiProvider
@@ -35,7 +36,8 @@ from ax_podcast.providers.openai_compat import OpenAICompatProvider
 
 def test_registry_is_not_empty():
     """비어 있으면 build()가 항상 KeyError다."""
-    assert {"fake", "gemini", "bedrock", "friendli", "openai"} <= set(available())
+    expected = {"fake", "gemini", "anthropic", "bedrock", "friendli", "openai"}
+    assert expected <= set(available())
 
 
 def test_build_from_string_spec():
@@ -63,7 +65,8 @@ def test_build_does_not_need_the_sdk(spec: str):
 
 
 @pytest.mark.parametrize(
-    "factory", [GeminiProvider, BedrockProvider, OpenAICompatProvider]
+    "factory",
+    [GeminiProvider, AnthropicProvider, BedrockProvider, OpenAICompatProvider],
 )
 def test_model_must_come_from_config(factory):
     """모델 이름을 코드에 박지 않으므로, 없으면 기본값으로 때우지 말고 실패해야 한다."""
@@ -160,13 +163,28 @@ def test_bedrock_cache_can_be_turned_off():
     assert all("cachePoint" not in b for b in client.kwargs["messages"][0]["content"])
 
 
-def test_bedrock_json_prefill_is_put_back():
-    """프리필 `{` 는 응답에 담겨 오지 않는다. 되붙이지 않으면 파싱이 깨진다."""
-    p, client = bedrock_with_fake()
-    r = p.complete(LLMRequest(prompt="판정", json_mode=True))
+def test_bedrock_does_not_prefill_the_assistant_turn():
+    """현행 Claude 모델은 assistant 프리필을 400으로 거부한다.
 
-    assert client.kwargs["messages"][-1]["role"] == "assistant"
-    assert json.loads(r.text) == {"verdict": "PASS"}
+    `{` 프리필로 JSON을 강제하는 수법은 쓸 수 없다. 지시로 요구하고 계약으로 받는다.
+    """
+    p, client = bedrock_with_fake()
+    p.complete(LLMRequest(prompt="판정", json_mode=True))
+
+    roles = [m["role"] for m in client.kwargs["messages"]]
+    assert roles == ["user"], "assistant 프리필이 들어가면 현행 모델에서 400이다"
+    assert "JSON" in client.kwargs["system"][0]["text"]
+
+
+def test_bedrock_omits_temperature_by_default():
+    """샘플링 파라미터도 현행 모델에서 제거됐다. 보내면 400이다."""
+    p, client = bedrock_with_fake()
+    p.complete(LLMRequest(prompt="q", temperature=0.0))
+    assert "temperature" not in client.kwargs["inferenceConfig"]
+
+    p, client = bedrock_with_fake(send_temperature=True)
+    p.complete(LLMRequest(prompt="q", temperature=0.3))
+    assert client.kwargs["inferenceConfig"]["temperature"] == 0.3
 
 
 def test_bedrock_reports_cache_hit():
@@ -317,6 +335,73 @@ def test_empty_response_is_retryable(monkeypatch):
     with pytest.raises(ProviderError) as e:
         build("friendli:exaone").complete(LLMRequest(prompt="x"))
     assert e.value.retryable
+
+
+# ── anthropic — 심판 기본 경로 ───────────────────────────────────────
+
+
+def anthropic_body(**opts) -> dict:
+    """요청 본문만 만들어 본다. 네트워크도 SDK도 필요 없다."""
+    from ax_podcast.providers.anthropic_api import AnthropicProvider
+
+    req = opts.pop("req", LLMRequest(prompt="이 턴을 판정하라", cache_prefix="팩트카드 블록"))
+    return AnthropicProvider(model="claude-test", **opts)._build_request(req)
+
+
+def test_anthropic_marks_the_cache_at_the_end_of_the_prefix():
+    """표시 앞의 모든 것이 캐시된다. 팩트카드 끝에 하나만 두면 system까지 덮는다."""
+    blocks = anthropic_body()["messages"][0]["content"]
+    assert blocks[0]["text"] == "팩트카드 블록"
+    assert blocks[0]["cache_control"] == {"type": "ephemeral"}
+    assert blocks[1] == {"type": "text", "text": "이 턴을 판정하라"}
+    assert "cache_control" not in blocks[1], "턴마다 바뀌는 부분을 캐시하면 매번 깨진다"
+
+
+def test_anthropic_cache_can_be_turned_off():
+    blocks = anthropic_body(enable_cache=False)["messages"][0]["content"]
+    assert all("cache_control" not in b for b in blocks)
+
+
+def test_anthropic_omits_temperature_by_default():
+    """현행 Claude 모델은 샘플링 파라미터를 받으면 400이다."""
+    assert "temperature" not in anthropic_body()
+    assert anthropic_body(send_temperature=True, req=LLMRequest(prompt="q", temperature=0.2))[
+        "temperature"
+    ] == 0.2
+
+
+def test_anthropic_does_not_prefill():
+    """프리필이 거부되므로 메시지는 user 하나뿐이어야 한다."""
+    body = anthropic_body(req=LLMRequest(prompt="판정", json_mode=True))
+    assert [m["role"] for m in body["messages"]] == ["user"]
+    assert "JSON" in body["system"]
+
+
+def test_anthropic_json_instruction_keeps_the_stage_system_prompt():
+    """단계 프롬프트를 지우고 JSON 지시로 덮어쓰면 판정 기준이 사라진다."""
+    body = anthropic_body(req=LLMRequest(prompt="x", system="너는 심판이다", json_mode=True))
+    assert body["system"].startswith("너는 심판이다")
+    assert "JSON" in body["system"]
+
+
+def test_anthropic_judge_defaults_to_thinking_and_high_effort():
+    """심판은 틀리면 안 되는 쪽이다. 비용은 캐싱으로 줄이고 깊이는 줄이지 않는다."""
+    body = anthropic_body()
+    assert body["thinking"] == {"type": "adaptive"}
+    assert body["output_config"] == {"effort": "high"}
+
+
+def test_anthropic_cheap_stage_can_turn_thinking_off():
+    """P5b는 구두점만 바꾸고 코드가 값 보존을 검증한다. 사고가 필요 없다."""
+    body = anthropic_body(thinking=False, effort=None)
+    assert "thinking" not in body
+    assert "output_config" not in body
+
+
+def test_anthropic_empty_prompt_is_not_retryable():
+    with pytest.raises(ProviderError) as e:
+        anthropic_body(req=LLMRequest())
+    assert not e.value.retryable
 
 
 # ── assert_distinct — 생성자와 심판 분리 ─────────────────────────────

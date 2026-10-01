@@ -15,12 +15,15 @@ Gemini는 앞부분이 같으면 알아서 캐시하지만, Bedrock은 `cachePoi
 J1은 턴마다 호출되고 팩트카드 블록은 턴 전체가 공유하므로 여기서 가장 크게 절약된다.
 실제로 읽혔는지는 `LLMResponse.cached_tokens`(= cacheReadInputTokens)로 확인한다.
 
-JSON 출력 — 프리필로 강제한다
------------------------------
-Converse API에는 `response_mime_type` 이 없다. 대신 assistant 턴을 `{` 로 미리
-채워 넣으면 모델이 그 뒤를 이어 쓴다. 프리필은 응답에 다시 담겨 오지 않으므로
-코드가 `{` 를 되붙인다. 프롬프트로 "JSON만 출력하라"고 타이르는 것보다 확실하다 —
-생성을 제약해서 검증 부담을 없애는 것과 같은 수법이다.
+JSON 출력 — 프리필은 쓸 수 없다
+------------------------------
+Converse API에는 `response_mime_type` 이 없고, assistant 턴을 `{` 로 미리 채우는
+수법은 **현행 Claude 모델에서 400을 낸다** (프리필 제거). 그래서 지시로 요구하고,
+받은 뒤 `parse_json()` 으로 건져 pydantic 계약으로 검증한다. 어차피 계약이 최종
+관문이므로, 형식이 어긋나면 그 자리에서 드러난다.
+
+이 경로는 **대안**이다. 1st-party API(`anthropic_api.py`)가 캐싱·기능 반영·자격증명
+모두 단순하므로 심판 기본값은 그쪽이고, 여기는 AWS를 써야 할 때 쓴다.
 """
 
 from __future__ import annotations
@@ -40,8 +43,8 @@ RETRYABLE_ERRORS = {
     "InternalServerException",
 }
 
-#: JSON 응답을 강제할 때 assistant 턴에 미리 넣는 문자.
-JSON_PREFILL = "{"
+#: JSON 응답을 요구하는 지시. 프리필이 거부되므로 이것이 최선이다.
+JSON_INSTRUCTION = "반드시 JSON 객체 하나만 출력하십시오. 설명·머리말·코드펜스를 붙이지 마십시오."
 
 
 class BedrockProvider:
@@ -56,6 +59,7 @@ class BedrockProvider:
         region: str | None = None,
         region_env: str = "AWS_REGION",
         enable_cache: bool = True,
+        send_temperature: bool = False,
     ) -> None:
         if not model:
             raise ValueError(
@@ -66,6 +70,7 @@ class BedrockProvider:
         self._region = region
         self._region_env = region_env
         self._enable_cache = enable_cache
+        self._send_temperature = send_temperature
         self._client = None
 
     def _ensure_client(self):
@@ -110,19 +115,21 @@ class BedrockProvider:
             raise ProviderError(self.name, "빈 프롬프트", retryable=False)
 
         messages: list[dict] = [{"role": "user", "content": content}]
-        if req.json_mode:
-            messages.append({"role": "assistant", "content": [{"text": JSON_PREFILL}]})
 
         kwargs: dict = {
             "modelId": self.model,
             "messages": messages,
-            "inferenceConfig": {
-                "temperature": req.temperature,
-                "maxTokens": req.max_tokens,
-            },
+            "inferenceConfig": {"maxTokens": req.max_tokens},
         }
-        if req.system:
-            kwargs["system"] = [{"text": req.system}]
+        # 현행 Claude 모델은 샘플링 파라미터를 받으면 400이다. 구형으로 내려갈 때만 켠다.
+        if self._send_temperature:
+            kwargs["inferenceConfig"]["temperature"] = req.temperature
+
+        system = req.system
+        if req.json_mode:
+            system = f"{system}\n\n{JSON_INSTRUCTION}" if system else JSON_INSTRUCTION
+        if system:
+            kwargs["system"] = [{"text": system}]
         if req.stop:
             kwargs["inferenceConfig"]["stopSequences"] = list(req.stop)
 
@@ -132,9 +139,6 @@ class BedrockProvider:
             raise ProviderError(self.name, str(e), retryable=_is_retryable(e)) from e
 
         text = _extract_text(response)
-        if req.json_mode:
-            # 프리필은 응답에 담겨 오지 않는다. 되붙여야 파싱 가능한 JSON이 된다.
-            text = JSON_PREFILL + text
         if not text.strip():
             raise ProviderError(self.name, "응답이 비어 있습니다", retryable=True)
 

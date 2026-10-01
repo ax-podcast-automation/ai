@@ -13,10 +13,26 @@ runs_dir: runs
 #    "자기편을 들었다"를 재는 숫자가 된다. J2 착수의 선행 조건.
 #    registry.StageProviders.assert_distinct() 가 부팅 때 확인한다.
 #
+# 배치 원칙: **생성은 Gemini, 심판은 Claude.** 벤더가 갈려 있으면 "같은 모델이
+# 자기 문장을 봐준 것 아닌가"라는 질문이 구조적으로 닫힌다. 발표에서 이 한 줄이
+# 검출률 숫자의 전제가 된다.
+#
+# 단계별로 요구가 다르다.
+#   J1  틀리면 안 된다. 하드 게이트이고 캘리브레이션 숫자가 여기서 나온다 → 가장 센 모델
+#   J2  브릿지 두 문장만 본다. 표본이 작다               → 같은 심판 모델로 통일
+#   P1  판정자가 없는 단계다. 숫자를 그대로 옮겨야 한다   → 생성 쪽 상위 모델
+#   P3  방송체 한국어 대본. 분량이 많다                  → 생성 쪽 상위 모델
+#   P4b 입력이 직전 답변 + 기사 이름뿐이다               → 하위 모델로 충분
+#   P5b 구두점만 바꾼다. 코드가 값 보존을 검증한다        → 가장 싼 모델로 충분
+#
+# P5b가 요점이다. 생성 자유도를 구두점으로 잘라놨기 때문에 싼 모델을 써도
+# 손실이 코드로 잡힌다 — 제약이 비용까지 줄인 자리다.
+#
 # 키는 환경변수에서 온다. 레포에 넣지 않는다.
-#   gemini    GEMINI_API_KEY
-#   friendli  FRIENDLI_TOKEN   (주소를 바꾸려면 FRIENDLI_BASE_URL)
-#   bedrock   AWS 기본 자격증명 체인 + AWS_REGION
+#   gemini     GEMINI_API_KEY
+#   anthropic  ANTHROPIC_API_KEY
+#   bedrock    AWS 기본 자격증명 체인 + AWS_REGION  (심판 대안 경로)
+#   friendli   FRIENDLI_TOKEN  (주소는 FRIENDLI_BASE_URL)
 #
 # 네트워크 없이 배선만 확인하려면 `fake` 로 갈아끼운다. 캘리브레이션 숫자는
 # 나오지 않지만 배관이 끊긴 자리는 즉시 드러난다.
@@ -25,10 +41,10 @@ models:
   p1: gemini:gemini-2.5-pro
   p2b: gemini:gemini-2.5-pro
   p3: gemini:gemini-2.5-pro
-  p4b: friendli:exaone-3.5-32b
-  p5b: gemini:gemini-2.5-flash
-  j1: bedrock:claude-sonnet-4
-  j2: bedrock:claude-sonnet-4
+  p4b: gemini:gemini-2.5-flash
+  p5b: anthropic:claude-haiku-4-5
+  j1: anthropic:claude-opus-5
+  j2: anthropic:claude-opus-5
 
 # 길이 예산. 목표가 아니라 리포트 기준이다.
 # 팩트카드 수가 꼭지당 Q&A 쌍 수를 정하고, 총 길이는 그 결과값이다.
