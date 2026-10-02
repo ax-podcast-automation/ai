@@ -311,6 +311,19 @@ def _clean_speaker(raw: object) -> str | None:
     return names.strip_affiliation_paren(raw.strip()) or None
 
 
+#: 방송 표기는 작은따옴표로 통일한다 (R-FACT-03). 카드 text 가 기사의 큰따옴표를
+#: 그대로 들고 오면 하류의 결정론 검사가 카드 때문에 걸린다 — 공급자가 금지된 것을
+#: 공급하는 셈이다. 여기서 한 번 치우면 그 계열이 전부 사라진다.
+QUOTE_STYLE = {"“": "'", "”": "'", "‘": "'", "’": "'", '"': "'"}
+
+
+def normalize_quote_style(text: str) -> str:
+    """카드 본문의 따옴표를 작은따옴표로. 글자는 건드리지 않는다."""
+    for source, target in QUOTE_STYLE.items():
+        text = text.replace(source, target)
+    return text
+
+
 def _clean_quote(raw: object) -> str | None:
     """감싼 따옴표를 뗀다. quote에는 알맹이만 넣는다 (docs/README.md 5번).
 
@@ -356,7 +369,7 @@ def build_cards(
                     fact_id=fact_id,
                     article_ref=article.article_ref,
                     type=raw.get("type", "FACT"),
-                    text=str(raw.get("text", "")).strip(),
+                    text=normalize_quote_style(str(raw.get("text", "")).strip()),
                     speaker=_clean_speaker(raw.get("speaker")),
                     quote=_clean_quote(raw.get("quote")),
                     source_unit_ids=_normalize_unit_ids(

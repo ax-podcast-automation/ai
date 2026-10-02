@@ -4,7 +4,9 @@
 테스트와 `estimate`·`schema` CLI 가 설치를 요구받는다. 그래서 등록은 여기서 하되
 실제 import 는 팩토리 안으로 미룬다 — 쓰는 provider 의 SDK만 있으면 된다.
 
-    fake       네트워크 없이 도는 고정 응답. 배선 테스트용
+    fake       네트워크 없이 도는 고정 응답. 단계 하나의 배선 테스트용
+    rehearsal  프롬프트에서 입력을 읽어 유효한 답을 만든다. 키 없이 **에피소드 하나가
+               끝까지** 나오게 한다 — 음성 테스트용 대본을 뽑는 자리다. 품질 판단 금지
     gemini     생성 (P1·P2b·P3·P4b)
     anthropic  심판 (J1·J2) + P5b. 1st-party API — 캐싱·자격증명이 단순하다
     bedrock    심판 대안. AWS를 써야 할 때
@@ -24,6 +26,12 @@ def _fake(**opts) -> LLMProvider:
     from .fake import FakeProvider
 
     return FakeProvider(**opts)
+
+
+def _rehearsal(**opts) -> LLMProvider:
+    from .rehearsal import RehearsalProvider
+
+    return RehearsalProvider(**opts)
 
 
 def _gemini(**opts) -> LLMProvider:
@@ -54,6 +62,7 @@ def _openai_compat(provider_name: str):
 
 
 register("fake", _fake)
+register("rehearsal", _rehearsal)
 register("gemini", _gemini)
 register("anthropic", _anthropic)
 register("bedrock", _bedrock)

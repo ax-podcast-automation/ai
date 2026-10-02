@@ -334,6 +334,7 @@ def judge_episode(
     prev_answers: dict[str, str] | None = None,
     labels: dict[str, str] | None = None,
     attempt: int = 1,
+    with_gate: bool = True,
     with_naturalness: bool = True,
 ) -> J2Report:
     """브릿지마다 G, 전체에 N 한 번, 코드 리포트 둘.
@@ -343,12 +344,14 @@ def judge_episode(
     Args:
         prev_answers: 꼭지 ref → 직전 꼭지 리포터 마지막 발언. 없으면 대본에서 찾는다.
         labels: 꼭지 ref → topic_label. 없으면 꼭지에서 읽는다.
+        with_gate: False면 G를 돌리지 않는다. 브릿지 재생성 루프를 **조립 전에**
+            슬롯 단위로 돌린 경우다 — 조립 후에 다시 물으면 같은 판정을 두 번 한다.
     """
     report = J2Report(episode_id=script.episode_id)
     prev_answers = prev_answers or {}
     labels = labels or {}
 
-    for segment, turn, text in targets(script):
+    for segment, turn, text in targets(script) if with_gate else []:
         ref = segment.article_ref
         verdict = gate_bridge(
             prev_answers.get(ref) or _previous_answer(script, ref),

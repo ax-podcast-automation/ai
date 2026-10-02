@@ -423,7 +423,8 @@ def verify(
         add(checks.Finding("PHANTOM_FACT_ID", segment.turns[0].turn_uid, f"없는 카드: {fid}"))
 
     has_opinion = bool(facts.of_type("OPINION"))
-    quotes = [c.quote for c in facts.quotable() if c.quote]
+    # 닫힌 세계 전체를 비교 대상으로 둔다 — 인용 원문과 카드 본문 모두.
+    quotable = [c.quote for c in facts.quotable() if c.quote] + [c.text for c in facts.cards]
     answers: list[str] = []
     kinds: list[str] = []
     reactions = 0
@@ -452,7 +453,7 @@ def verify(
         if turn.role == "ANSWER":
             answers.append(whole)
             _check_attribution(turn, facts, whole, add)
-            _check_quotes(turn, quotes, whole, add)
+            _check_quotes(turn, quotable, whole, add)
         else:
             if turn.leaks_answer():
                 overlap = set(turn.premise_fact_ids) & set(turn.asks_about)
@@ -547,20 +548,48 @@ def _speaker_present(speaker: str, text: str) -> bool:
     return False
 
 
-def _check_quotes(turn: Turn, quotes: list[str], text: str, add) -> None:
-    """인용은 복사 강제이므로 문자열 대조가 작동한다.
+def quoted_spans(text: str, *, minimum: int = 2) -> list[str]:
+    """따옴표 안의 글자들. **짝을 세어** 뽑는다.
 
-    따옴표가 있는데 어느 카드의 인용과도 맞지 않으면 변형된 것이다.
+    정규식 `'([^']{6,})'` 로는 안 된다. 짧은 항목이 섞이면 짝이 어긋난다.
+
+        '역동전'뿐만 아니라 학술 행사인 '감동제'
+
+    `역동전`(3자)이 최소 길이에 못 미쳐 건너뛰어지고, 그 다음부터 맞추면 앞 인용의
+    **닫는** 따옴표와 뒤 인용의 **여는** 따옴표가 짝이 된다 — 인용이 아니라
+    인용 사이를 검사하게 된다. 그래서 위치를 세어 순서대로 짝짓는다.
     """
-    quoted = re.findall(r"'([^']{6,})'", text)
-    for fragment in quoted:
-        if any(fragment in q or q in fragment for q in quotes):
+    positions = [i for i, ch in enumerate(text) if ch == "'"]
+    spans = []
+    for opener, closer in zip(positions[::2], positions[1::2]):
+        fragment = text[opener + 1 : closer].strip()
+        if len(fragment) >= minimum:
+            spans.append(fragment)
+    return spans
+
+
+def _check_quotes(turn: Turn, allowed: list[str], text: str, add) -> None:
+    """따옴표 안의 글자를 닫힌 세계에서 복사했는가.
+
+    인용은 복사 강제이므로 문자열 대조가 작동한다. 다만 비교 대상을 카드의 `quote`
+    필드로 한정하면 **오탐이 난다** — 한국어 기사는 작은따옴표를 직접 인용뿐 아니라
+    제목·강조에도 쓴다.
+
+        '직무발명제도 개선 및 활성화 방안'을 발표했습니다   ← 정책 이름
+        ‘역동전’은 고운위가 주관했다                      ← 행사 이름
+
+    그래서 묻는 것을 바꿨다. "어느 카드의 인용과 같은가"가 아니라
+    **"카드 어딘가에 그 글자가 있는가"** 다. 지어낸 인용은 여전히 걸리고,
+    카드에서 베껸 이름은 통과한다.
+    """
+    for fragment in quoted_spans(text):
+        if any(fragment in source for source in allowed):
             continue
         add(
             checks.Finding(
                 "QUOTE_NOT_COPIED",
                 turn.turn_uid,
-                f"카드의 인용과 다릅니다: '{fragment[:40]}'",
+                f"카드에 없는 인용입니다: '{fragment[:40]}'",
             )
         )
 
