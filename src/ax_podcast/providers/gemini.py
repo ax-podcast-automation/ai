@@ -23,6 +23,18 @@ from .base import LLMRequest, LLMResponse, ProviderError
 #: 재시도해도 되는 HTTP 상태. 429는 쿼터, 5xx는 서버 쪽 문제다.
 RETRYABLE_STATUS = {408, 409, 429, 500, 502, 503, 504}
 
+#: 사고 토큰에 얹어주는 여유분.
+#:
+#: Gemini 3 계열은 **사고 토큰을 `max_output_tokens` 에서 같이 깎는다.** 단계가
+#: `max_tokens=8192` 로 "답변 8192칸"을 요청해도 사고가 5천을 쓰면 답변은 3천에서
+#: 잘린다. 잘린 JSON은 `parse_object` 가 "닫히지 않았습니다"로 터뜨리므로, 원인이
+#: 토큰 상한이라는 사실이 호출부에서 보이지 않는다 — 실제로 A03에서 그렇게 터졌다
+#: (사고 5,337 + 답변 2,841 = 8,178 / 상한 8,192).
+#:
+#: 그래서 `LLMRequest.max_tokens` 를 **답변 예산**으로 해석하고, 사고 몫은 여기서
+#: 얹는다. 벤더가 사고를 어디서 깎는지는 단계가 알 일이 아니다.
+THINKING_HEADROOM = 8192
+
 
 class GeminiProvider:
     """model 이름은 config에서 온다. 여기에 박지 않는다."""
@@ -35,6 +47,7 @@ class GeminiProvider:
         *,
         api_key_env: str = "GEMINI_API_KEY",
         timeout_seconds: float | None = None,
+        thinking_headroom: int = THINKING_HEADROOM,
     ) -> None:
         if not model:
             raise ValueError(
@@ -42,6 +55,7 @@ class GeminiProvider:
                 "presets/default.yaml 의 models 에 `gemini:<모델id>` 로 적으십시오."
             )
         self.model = model
+        self._thinking_headroom = thinking_headroom
         self._api_key_env = api_key_env
         self._timeout_seconds = timeout_seconds
         self._client = None
@@ -91,7 +105,7 @@ class GeminiProvider:
         config = types.GenerateContentConfig(
             system_instruction=req.system,
             temperature=req.temperature,
-            max_output_tokens=req.max_tokens,
+            max_output_tokens=req.max_tokens + self._thinking_headroom,
             response_mime_type="application/json" if req.json_mode else None,
             stop_sequences=list(req.stop) or None,
         )
@@ -102,6 +116,16 @@ class GeminiProvider:
             )
         except Exception as e:  # SDK 예외 계층에 의존하지 않는다
             raise ProviderError(self.name, str(e), retryable=_is_retryable(e)) from e
+
+        # 여유분을 주고도 상한에 닿았으면 답이 잘렸다. 잘린 JSON을 그대로 돌려주면
+        # 파서가 "닫히지 않았습니다"로 터지고 원인이 보이지 않는다.
+        if _hit_token_ceiling(response):
+            raise ProviderError(
+                self.name,
+                f"출력이 토큰 상한에서 잘렸습니다 (답변 {req.max_tokens} + 사고 "
+                f"{self._thinking_headroom}). 사고 여유분을 늘리십시오",
+                retryable=False,
+            )
 
         text = (response.text or "").strip()
         if not text:
@@ -117,6 +141,15 @@ class GeminiProvider:
             cached_tokens=getattr(usage, "cached_content_token_count", None),
             raw=response,
         )
+
+
+def _hit_token_ceiling(response: object) -> bool:
+    """`finish_reason` 이 MAX_TOKENS 인가. SDK가 enum을 바꿔도 이름으로 비교한다."""
+    candidates = getattr(response, "candidates", None) or []
+    if not candidates:
+        return False
+    reason = getattr(candidates[0], "finish_reason", None)
+    return str(getattr(reason, "name", reason)) == "MAX_TOKENS"
 
 
 def _is_retryable(exc: Exception) -> bool:

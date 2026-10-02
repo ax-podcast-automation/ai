@@ -71,6 +71,8 @@ class ArticleRun:
     segment: Segment | None = None
     attempts: int = 0
     dropped_reason: str | None = None
+    #: 살리려고 덜어낸 턴. 비어 있으면 손대지 않은 것이다.
+    salvaged: list[str] = field(default_factory=list)
 
     ingest_report: object | None = None
     salience_report: object | None = None
@@ -90,9 +92,10 @@ class ArticleRun:
             return f"{self.article_ref} 드롭 — {self.dropped_reason}"
         cards = len(self.facts or [])
         picked = len(self.selected or [])
+        trimmed = f" · {len(self.salvaged)}턴 덜어냄" if self.salvaged else ""
         return (
             f"{self.article_ref} 카드 {picked}/{cards}장 · "
-            f"{self.attempts}차 시도 · {len(self.segment.turns) if self.segment else 0}턴"
+            f"{self.attempts}차 시도 · {len(self.segment.turns) if self.segment else 0}턴{trimmed}"
         )
 
 
@@ -252,6 +255,62 @@ def run_article(
     return run
 
 
+#: 드롭 사유에 쓰는 게이트 이름. 둘은 비용도 성격도 다르다 — 코드 검사는 공짜이고
+#: 정답이 결정론적이며, J1은 호출마다 돈이 들고 판정이 들어간다.
+_CODE_GATE = "코드 검사"
+_J1_GATE = "J1 재작성"
+
+
+def _findings_json(report: object) -> dict:
+    """검사 결과를 아티팩트로 남긴다.
+
+    드롭된 기사는 대본이 안 써지므로, 이 파일이 **왜 떨어졌는지 말해주는 유일한 기록**이다.
+    없으면 저장된 대본에 검사를 다시 돌려야 사유를 알 수 있다 — 실제로 그랬다.
+    """
+
+    def rows(findings):
+        return [{"code": f.code, "turn_uid": f.turn_uid, "detail": f.detail} for f in findings]
+
+    return {
+        "article_ref": report.article_ref,
+        "attempt": report.attempt,
+        "passed": report.passed(),
+        "hard": rows(report.hard),
+        "soft": rows(report.soft),
+    }
+
+
+def _salvage(
+    segment: Segment,
+    facts: FactSet,
+    outline: dict,
+    config: Config,
+    *,
+    attempt: int,
+) -> tuple[Segment, object, list[str]] | None:
+    """막힌 쌍만 덜어내고 꼭지를 살린다. 못 살리면 None.
+
+    기사 하나가 막혔다고 통째로 버리면 에피소드가 짧아지고, 방송국 입장에서는
+    "돌렸는데 결과가 덜 나왔다"가 된다. 쌍 하나를 빼서 나머지가 멀쩡하면 그게 낫다.
+
+    조용히 넘어가지 않는다 — 뺀 턴은 리포트에 남고, 빠진 카드는 P2c 커버리지에
+    missing 으로 잡힌다.
+    """
+    trimmed, trimmed_outline, removed = p3.drop_unanswerable_pairs(segment, outline)
+    if not removed:
+        return None
+
+    # 너무 깎이면 꼭지라고 할 수 없다. 그 경우는 드롭이 맞다.
+    answers = sum(1 for t in trimmed.turns if t.role == "ANSWER")
+    if answers < max(1, config.length.min_pairs):
+        return None
+
+    report = p3.verify(trimmed, facts, trimmed_outline, attempt=attempt)
+    if not report.passed():
+        return None
+    return trimmed, report, removed
+
+
 def _script_loop(
     facts: FactSet,
     outline: dict,
@@ -275,6 +334,13 @@ def _script_loop(
 
     segment = None
     violations: list = []
+    # 어느 게이트가 마지막으로 막았는가. 드롭 사유에 그대로 들어간다 — 코드 검사에서
+    # 막힌 것을 "J1 재작성 초과"로 적으면, 호출된 적 없는 심판을 의심하게 된다.
+    last_gate = _CODE_GATE
+    last_codes: list[str] = []
+    #: 직전 시도가 걸린 자리. 같은 자리가 또 걸리면 다시 써도 안 풀린다.
+    previous: set[tuple[str, str]] | None = None
+    stuck = False
     for attempt in range(1, limit + 1):
         run.attempts = attempt
         if attempt == 1:
@@ -293,11 +359,28 @@ def _script_loop(
             )
         run.script_reports.append(script_report)
         store.write_model(segment, *store.script_attempt(ref, attempt))
+        store.write_json(_findings_json(script_report), *store.script_checks(ref, attempt))
 
         if not script_report.passed():
             # 코드가 잡은 것. J1을 호출하지 않고 바로 다시 쓴다.
             violations = script_report.violations()
-            continue
+            last_gate = _CODE_GATE
+            last_codes = sorted({f.code for f in script_report.hard})
+            signature = {(f.code, f.turn_uid) for f in script_report.hard}
+            if signature == previous:
+                salvaged = _salvage(segment, facts, outline, config, attempt=attempt)
+                if salvaged is None:
+                    stuck = True
+                    break
+                segment, script_report, run.salvaged = salvaged
+                run.script_reports.append(script_report)
+                store.write_model(segment, *store.script_attempt(ref, attempt))
+                store.write_json(
+                    _findings_json(script_report), *store.script_checks(ref, attempt)
+                )
+            else:
+                previous = signature
+                continue
 
         verdict, j1_report = j1.judge_article(
             facts,
@@ -314,8 +397,23 @@ def _script_loop(
             return j1.mark_verified(segment, j1_report), run
 
         violations = j1.violations_from(verdict, skip=j1_report.report_tier_turns)
+        last_gate = _J1_GATE
+        last_codes = sorted({v.question_id for v in violations})
+        signature = {(v.turn_uid, v.span) for v in violations}
+        if signature == previous:
+            stuck = True
+            break
+        previous = signature
 
-    run.dropped_reason = f"J1 재작성 {limit}회 초과 — 사람 검토 큐"
+    detail = f" ({', '.join(last_codes)})" if last_codes else ""
+    if stuck:
+        # 같은 자리가 같은 이유로 또 걸렸다. 한 번 더 써도 같은 결과이고,
+        # 남은 재시도는 돈만 쓴다 — 실측 A03은 3회가 전부 같은 위반이었다.
+        run.dropped_reason = (
+            f"{last_gate} — 같은 위반 반복{detail} · {run.attempts}회에서 중단 — 사람 검토 큐"
+        )
+    else:
+        run.dropped_reason = f"{last_gate} {limit}회 실패{detail} — 사람 검토 큐"
     return None, run
 
 

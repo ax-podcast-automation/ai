@@ -252,8 +252,8 @@ def test_article_failing_j1_is_dropped_not_fatal(workspace: Path, monkeypatch):
     assert [a.article_ref for a in report.kept] == ["A01", "A03"]
 
 
-def test_dropped_article_leaves_its_attempts_on_disk(workspace: Path, monkeypatch):
-    """3회가 전부 같은 span이면 구조적 문제, 매번 다르면 Judge 오탐 의심이다."""
+def test_repeated_j1_violation_stops_before_the_limit(workspace: Path, monkeypatch):
+    """같은 자리가 같은 이유로 또 걸리면 다시 써도 안 풀린다. 남은 재시도는 돈만 쓴다."""
     from ax_podcast.judges import j1_factuality
 
     original = j1_factuality.judge_article
@@ -271,8 +271,142 @@ def test_dropped_article_leaves_its_attempts_on_disk(workspace: Path, monkeypatc
     _, report, store = run(workspace, count=1, config=config)
 
     assert not report.passed()
-    for attempt in (1, 2, 3):
-        assert store.exists(*store.j1_attempt("A01", attempt))
+    assert store.exists(*store.j1_attempt("A01", 1))
+    assert store.exists(*store.j1_attempt("A01", 2)), "한 번은 다시 써봐야 반복인지 안다"
+    assert not store.exists(*store.j1_attempt("A01", 3)), "3회째는 돈만 쓴다"
+
+    reason = report.dropped[0].dropped_reason
+    assert "같은 위반 반복" in reason, reason
+    assert "J1" in reason, reason
+
+
+def _always_fails_the_code_gate(monkeypatch):
+    """코드 검사가 매번 같은 하드 위반을 잡는 상태를 만든다 — 실측 A03이 그랬다."""
+    from ax_podcast.stages import p3_script
+    from ax_podcast.text import checks
+
+    original = p3_script.verify
+
+    def with_an_empty_question(segment, facts, outline, **kw):
+        report = original(segment, facts, outline, **kw)
+        report.findings.append(
+            checks.Finding("EMPTY_TEXT", f"{segment.article_ref}.T007", "FOLLOWUP_Q 본문이 비었습니다")
+        )
+        return report
+
+    monkeypatch.setattr(p3_script, "verify", with_an_empty_question)
+
+
+def test_code_gate_drop_does_not_blame_j1(workspace: Path, monkeypatch):
+    """코드 검사에서 막힌 것을 "J1 재작성 초과"로 적으면, 호출된 적 없는 심판을 의심한다.
+
+    실측에서 그랬다 — A03은 J1 판정 기록이 하나도 없는데 사유는 J1을 가리켰다.
+    """
+    _always_fails_the_code_gate(monkeypatch)
+    _, report, store = run(workspace, count=1)
+
+    reason = report.dropped[0].dropped_reason
+    assert "코드 검사" in reason, reason
+    assert "J1" not in reason, reason
+    assert "EMPTY_TEXT" in reason, "무엇이 막았는지 사유에 있어야 한다"
+    assert not store.exists(*store.j1_attempt("A01", 1)), "코드가 잡으면 J1을 부르지 않는다"
+
+
+def test_check_findings_are_written_for_every_attempt(workspace: Path, monkeypatch):
+    """드롭된 기사는 대본이 안 써진다. 이 파일이 사유를 말하는 유일한 기록이다."""
+    _always_fails_the_code_gate(monkeypatch)
+    _, _, store = run(workspace, count=1)
+
+    for attempt in (1, 2):
+        path = store.path(*store.script_checks("A01", attempt))
+        assert path.exists(), f"{attempt}차 검사 결과가 없다"
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        assert saved["passed"] is False
+        assert [f["code"] for f in saved["hard"]] == ["EMPTY_TEXT"]
+        assert saved["hard"][0]["turn_uid"] == "A01.T007"
+
+
+def test_repeated_code_violation_stops_before_the_limit(workspace: Path, monkeypatch):
+    """실측 A03은 3회가 전부 같은 EMPTY_TEXT 였다. pro 호출 하나가 통째로 낭비였다."""
+    _always_fails_the_code_gate(monkeypatch)
+    _, report, store = run(workspace, count=1)
+
+    assert report.dropped[0].attempts == 2
+    assert not store.exists(*store.script_checks("A01", 3))
+
+    reason = report.dropped[0].dropped_reason
+    assert "같은 위반 반복" in reason, reason
+    assert "EMPTY_TEXT" in reason, reason
+
+
+def test_passing_article_also_records_its_checks(workspace: Path):
+    """통과한 기사의 리포트 항목도 남아야 추세를 볼 수 있다."""
+    _, _, store = run(workspace, count=1)
+    saved = json.loads(store.path(*store.script_checks("A01", 1)).read_text(encoding="utf-8"))
+    assert saved["passed"] is True
+    assert saved["hard"] == []
+
+
+def _blanks_a_followup_question(monkeypatch):
+    """물을 거리가 없어 질문이 비는 상태. 다시 써도 같은 자리가 또 빈다."""
+    from ax_podcast.stages import p3_script
+
+    original_draft, original_rewrite = p3_script.draft, p3_script.rewrite
+
+    def blank(segment):
+        done = False
+        turns = []
+        for turn in segment.turns:
+            if not done and turn.role == "FOLLOWUP_Q":
+                turns.append(turn.model_copy(update={"text": "", "parts": None}))
+                done = True
+            else:
+                turns.append(turn)
+        return segment.model_copy(update={"turns": turns})
+
+    def draft(facts, outline, provider, **kw):
+        segment, _ = original_draft(facts, outline, provider, **kw)
+        segment = blank(segment)
+        return segment, p3_script.verify(segment, facts, outline)
+
+    def rewrite(facts, outline, segment, violations, provider, *, attempt, max_attempts):
+        new, _ = original_rewrite(
+            facts, outline, segment, violations, provider,
+            attempt=attempt, max_attempts=max_attempts,
+        )
+        new = blank(new)
+        return new, p3_script.verify(new, facts, outline, attempt=attempt)
+
+    monkeypatch.setattr(p3_script, "draft", draft)
+    monkeypatch.setattr(p3_script, "rewrite", rewrite)
+
+
+def test_unanswerable_pair_is_trimmed_instead_of_dropping_the_article(
+    workspace: Path, monkeypatch
+):
+    """기사 하나가 막혔다고 통째로 버리면 "돌렸는데 결과가 덜 나왔다"가 된다.
+
+    쌍 하나를 빼서 나머지가 멀쩡하면 그게 낫다. 실측 A03이 이 경우였다.
+    """
+    _blanks_a_followup_question(monkeypatch)
+    _, report, _ = run(workspace, count=1)
+
+    assert report.passed(), "꼭지가 살아야 한다"
+    kept = report.kept[0]
+    assert kept.salvaged, "덜어낸 턴이 기록돼야 한다"
+    assert "덜어냄" in kept.summary()
+    assert all(t.role != "FOLLOWUP_Q" or t.text for t in kept.segment.turns)
+
+
+def test_trimming_below_the_minimum_drops_the_article(workspace: Path, monkeypatch):
+    """쌍이 최소치도 안 남으면 꼭지라고 할 수 없다. 그때는 드롭이 맞다."""
+    _blanks_a_followup_question(monkeypatch)
+    config = Config.load()
+    config.length.min_pairs = 4  # 한 쌍 빼면 3쌍이 되어 최소치를 못 채운다
+    _, report, _ = run(workspace, count=1, config=config)
+
+    assert not report.passed()
+    assert "같은 위반 반복" in report.dropped[0].dropped_reason
 
 
 def test_all_articles_dropped_stops_the_episode(workspace: Path, monkeypatch):

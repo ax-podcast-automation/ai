@@ -314,8 +314,13 @@ C2를 예산 기준으로 바꾼 이유도 같은 계열이다. 고정 기준을
   결정론적 후처리(숫자·인용·근거·발화자·날짜 대조)로 구멍을 좁혔다 —
   P1 출력은 원문에서 뽑은 것이라 표현 자유도가 없어 문자열 대조가 작동한다.
   현재는 막지 않고 기록만 한다. [pipeline/p1_facts.md](pipeline/p1_facts.md) 5장.
-- **이종 provider 배관 — 구현했으나 실호출 미검증.** gemini·bedrock·friendli·fake가
-  등록돼 있고 프리픽스 캐싱이 벤더별 기구에 연결됐다. 남은 것은 실제 키로 1회 호출해
-  모델 id와 엔드포인트 주소를 확정하는 일이다. `providers/`, roadmap 5번 참고.
+- **이종 provider 배관 — gemini만 실호출 검증됨.** gemini·anthropic·bedrock·friendli·fake가
+  등록돼 있고 프리픽스 캐싱이 벤더별 기구에 연결됐다. gemini는 실기사 3건으로 P1~J2까지
+  확인했다([runs/2026-10-03](runs/2026-10-03-first-real-model-run.md)). 나머지는 실제 키로
+  1회 호출해 모델 id와 엔드포인트 주소를 확정하는 일이 남았다. `providers/`, roadmap 5번 참고.
+- **심판이 아직 Gemini다.** 실행이 되게 하려고 생성·심판을 둘 다 Gemini로 두었다.
+  `assert_distinct()` 는 통과하지만 벤더가 같아 self-enhancement 질문이 닫히지 않는다.
+  **이 구성에서 나온 검출률은 발표에 쓸 수 없다.** Anthropic 키를 받아 심판을 옮기는 것이
+  캘리브레이션 측정의 선행 조건이다.
 - **P0 설계 없음.** 교내 매거진 PDF 한 건에 기사 여러 건 / 다단 레이아웃.
   실물 파싱 테스트가 먼저.

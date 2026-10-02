@@ -25,6 +25,7 @@ from ax_podcast.stages.p3_script import (
     TURN_CHAR_BANDS,
     _speaker_present,
     draft,
+    drop_unanswerable_pairs,
     opinion_rule,
     question_kind,
     render_cards,
@@ -331,6 +332,62 @@ def test_opinion_rule_tells_the_model_which_case_it_is():
     """추상적으로 적으면 모델이 판단해야 한다. 유무를 코드가 알려주면 판단할 일이 없다."""
     assert "없습니다" in opinion_rule(facts_of(with_opinion=False))
     assert SPEAKER in opinion_rule(facts_of())
+
+
+# ── 못 쓰는 쌍 덜어내기 ───────────────────────────────────────────────
+
+
+def _blank_followups(segment):
+    """모델이 물을 거리가 없어 질문을 비워버린 상태를 만든다 — 실측 A03이 그랬다."""
+    turns = [
+        t.model_copy(update={"text": "", "parts": None}) if t.role == "FOLLOWUP_Q" else t
+        for t in segment.turns
+    ]
+    return segment.model_copy(update={"turns": turns})
+
+
+def test_empty_followup_is_removed_with_its_answer():
+    """질문만 빼면 답변이 허공에 뜬다. 쌍으로 뺀다."""
+    segment, _, _ = run(payload())
+    trimmed, outline, removed = drop_unanswerable_pairs(_blank_followups(segment), plan_of(2))
+
+    roles = [t.role for t in trimmed.turns]
+    assert "FOLLOWUP_Q" not in roles
+    assert len(removed) == 2, removed
+    assert roles[0] in {"LEAD_Q", "BRIDGE_Q"}, "꼭지 입구는 남는다"
+    assert outline["pairs"] == len(outline["beats"]) == 1, "예산도 같이 줄어야 한다"
+
+
+def test_nothing_is_removed_when_every_question_has_text():
+    segment, _, _ = run(payload())
+    outline = plan_of(2)
+    trimmed, kept_outline, removed = drop_unanswerable_pairs(segment, outline)
+    assert removed == []
+    assert trimmed is segment, "손댈 것이 없으면 원본 그대로다"
+    assert kept_outline is outline
+
+
+def test_the_opening_question_is_never_removed():
+    """도입이 없으면 꼭지가 성립하지 않는다. 비어 있다면 그건 다른 문제다."""
+    segment, _, _ = run(payload())
+    turns = [
+        t.model_copy(update={"text": "", "parts": None}) if t.role in {"LEAD_Q", "BRIDGE_Q"} else t
+        for t in segment.turns
+    ]
+    _, _, removed = drop_unanswerable_pairs(segment.model_copy(update={"turns": turns}), plan_of(2))
+    assert removed == []
+
+
+def test_trimmed_segment_passes_the_code_gate():
+    """덜어낸 결과가 다시 걸리면 살린 의미가 없다."""
+    facts = facts_of()
+    segment, _, _ = run(payload(), facts=facts)
+    blanked = _blank_followups(segment)
+    assert not verify(blanked, facts, plan_of(2)).passed()
+
+    trimmed, outline, removed = drop_unanswerable_pairs(blanked, plan_of(2))
+    assert removed
+    assert verify(trimmed, facts, outline).passed(), "덜어낸 결과가 또 걸리면 살린 의미가 없다"
 
 
 # ── 리포트 층 ─────────────────────────────────────────────────────────
