@@ -71,6 +71,8 @@ class ArticleRun:
     segment: Segment | None = None
     attempts: int = 0
     dropped_reason: str | None = None
+    #: 살리려고 덜어낸 턴. 비어 있으면 손대지 않은 것이다.
+    salvaged: list[str] = field(default_factory=list)
 
     ingest_report: object | None = None
     salience_report: object | None = None
@@ -90,9 +92,10 @@ class ArticleRun:
             return f"{self.article_ref} 드롭 — {self.dropped_reason}"
         cards = len(self.facts or [])
         picked = len(self.selected or [])
+        trimmed = f" · {len(self.salvaged)}턴 덜어냄" if self.salvaged else ""
         return (
             f"{self.article_ref} 카드 {picked}/{cards}장 · "
-            f"{self.attempts}차 시도 · {len(self.segment.turns) if self.segment else 0}턴"
+            f"{self.attempts}차 시도 · {len(self.segment.turns) if self.segment else 0}턴{trimmed}"
         )
 
 
@@ -277,6 +280,37 @@ def _findings_json(report: object) -> dict:
     }
 
 
+def _salvage(
+    segment: Segment,
+    facts: FactSet,
+    outline: dict,
+    config: Config,
+    *,
+    attempt: int,
+) -> tuple[Segment, object, list[str]] | None:
+    """막힌 쌍만 덜어내고 꼭지를 살린다. 못 살리면 None.
+
+    기사 하나가 막혔다고 통째로 버리면 에피소드가 짧아지고, 방송국 입장에서는
+    "돌렸는데 결과가 덜 나왔다"가 된다. 쌍 하나를 빼서 나머지가 멀쩡하면 그게 낫다.
+
+    조용히 넘어가지 않는다 — 뺀 턴은 리포트에 남고, 빠진 카드는 P2c 커버리지에
+    missing 으로 잡힌다.
+    """
+    trimmed, trimmed_outline, removed = p3.drop_unanswerable_pairs(segment, outline)
+    if not removed:
+        return None
+
+    # 너무 깎이면 꼭지라고 할 수 없다. 그 경우는 드롭이 맞다.
+    answers = sum(1 for t in trimmed.turns if t.role == "ANSWER")
+    if answers < max(1, config.length.min_pairs):
+        return None
+
+    report = p3.verify(trimmed, facts, trimmed_outline, attempt=attempt)
+    if not report.passed():
+        return None
+    return trimmed, report, removed
+
+
 def _script_loop(
     facts: FactSet,
     outline: dict,
@@ -334,10 +368,19 @@ def _script_loop(
             last_codes = sorted({f.code for f in script_report.hard})
             signature = {(f.code, f.turn_uid) for f in script_report.hard}
             if signature == previous:
-                stuck = True
-                break
-            previous = signature
-            continue
+                salvaged = _salvage(segment, facts, outline, config, attempt=attempt)
+                if salvaged is None:
+                    stuck = True
+                    break
+                segment, script_report, run.salvaged = salvaged
+                run.script_reports.append(script_report)
+                store.write_model(segment, *store.script_attempt(ref, attempt))
+                store.write_json(
+                    _findings_json(script_report), *store.script_checks(ref, attempt)
+                )
+            else:
+                previous = signature
+                continue
 
         verdict, j1_report = j1.judge_article(
             facts,

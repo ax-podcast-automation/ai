@@ -347,6 +347,68 @@ def test_passing_article_also_records_its_checks(workspace: Path):
     assert saved["hard"] == []
 
 
+def _blanks_a_followup_question(monkeypatch):
+    """물을 거리가 없어 질문이 비는 상태. 다시 써도 같은 자리가 또 빈다."""
+    from ax_podcast.stages import p3_script
+
+    original_draft, original_rewrite = p3_script.draft, p3_script.rewrite
+
+    def blank(segment):
+        done = False
+        turns = []
+        for turn in segment.turns:
+            if not done and turn.role == "FOLLOWUP_Q":
+                turns.append(turn.model_copy(update={"text": "", "parts": None}))
+                done = True
+            else:
+                turns.append(turn)
+        return segment.model_copy(update={"turns": turns})
+
+    def draft(facts, outline, provider, **kw):
+        segment, _ = original_draft(facts, outline, provider, **kw)
+        segment = blank(segment)
+        return segment, p3_script.verify(segment, facts, outline)
+
+    def rewrite(facts, outline, segment, violations, provider, *, attempt, max_attempts):
+        new, _ = original_rewrite(
+            facts, outline, segment, violations, provider,
+            attempt=attempt, max_attempts=max_attempts,
+        )
+        new = blank(new)
+        return new, p3_script.verify(new, facts, outline, attempt=attempt)
+
+    monkeypatch.setattr(p3_script, "draft", draft)
+    monkeypatch.setattr(p3_script, "rewrite", rewrite)
+
+
+def test_unanswerable_pair_is_trimmed_instead_of_dropping_the_article(
+    workspace: Path, monkeypatch
+):
+    """기사 하나가 막혔다고 통째로 버리면 "돌렸는데 결과가 덜 나왔다"가 된다.
+
+    쌍 하나를 빼서 나머지가 멀쩡하면 그게 낫다. 실측 A03이 이 경우였다.
+    """
+    _blanks_a_followup_question(monkeypatch)
+    _, report, _ = run(workspace, count=1)
+
+    assert report.passed(), "꼭지가 살아야 한다"
+    kept = report.kept[0]
+    assert kept.salvaged, "덜어낸 턴이 기록돼야 한다"
+    assert "덜어냄" in kept.summary()
+    assert all(t.role != "FOLLOWUP_Q" or t.text for t in kept.segment.turns)
+
+
+def test_trimming_below_the_minimum_drops_the_article(workspace: Path, monkeypatch):
+    """쌍이 최소치도 안 남으면 꼭지라고 할 수 없다. 그때는 드롭이 맞다."""
+    _blanks_a_followup_question(monkeypatch)
+    config = Config.load()
+    config.length.min_pairs = 4  # 한 쌍 빼면 3쌍이 되어 최소치를 못 채운다
+    _, report, _ = run(workspace, count=1, config=config)
+
+    assert not report.passed()
+    assert "같은 위반 반복" in report.dropped[0].dropped_reason
+
+
 def test_all_articles_dropped_stops_the_episode(workspace: Path, monkeypatch):
     from ax_podcast.stages import p1_facts
 

@@ -407,6 +407,57 @@ def question_kind(text: str) -> str | None:
     return None
 
 
+def drop_unanswerable_pairs(segment: Segment, outline: dict) -> tuple[Segment, dict, list[str]]:
+    """본문이 빈 후속 질문과 그 답변을, 대응하는 beat 까지 함께 덜어낸다.
+
+    같은 자리가 반복해서 비는 것은 다시 써서 풀리는 문제가 아니다. 물을 거리가 없는
+    beat가 배치에 들어 있는 것이고, 그 제약이 그대로인 한 모델은 다시 써도 같은 자리를
+    비운다 — 실측 A03이 3회 모두 그랬다(F06과 F08이 같은 행사였다).
+
+    배치 쪽에서 미리 막을 길이 없어서 여기서 받는다. 어휘 유사도로는 이 중복이 안 잡힌다:
+    A03의 두 카드는 0.09로 그 기사 안에서 3위 안에도 못 들고, 통과한 A01의 최고치가
+    0.208이다. 임계값을 어디에 둬도 멀쩡한 기사를 먼저 자른다.
+
+    **beat를 같이 빼는 것이 핵심이다.** 쌍만 빼면 예산과 어긋나 PAIR_COUNT 가 걸리고,
+    살린 의미가 없어진다. 쌍 i 는 beats[i] 에 대응한다.
+
+    **덜어내는 것은 FOLLOWUP_Q 뿐이다.** 도입(LEAD_Q·BRIDGE_Q)은 꼭지의 입구라
+    없으면 꼭지가 성립하지 않고, 비어 있다면 그건 다른 문제다.
+
+    Returns:
+        덜어낸 꼭지, 줄어든 배치, 뺀 턴의 uid 목록. 뺄 것이 없으면 원본 그대로다.
+    """
+    turns = list(segment.turns)
+    removed: list[str] = []
+    dropped_beats: set[int] = set()
+    keep: list[Turn] = []
+    pair = -1
+    index = 0
+    while index < len(turns):
+        turn = turns[index]
+        if turn.role in {"LEAD_Q", "BRIDGE_Q", "FOLLOWUP_Q"}:
+            pair += 1
+        follows = turns[index + 1] if index + 1 < len(turns) else None
+        if turn.role == "FOLLOWUP_Q" and not part_texts(turn):
+            removed.append(turn.turn_uid)
+            dropped_beats.add(pair)
+            index += 1
+            # 답이 붙어 있으면 같이 뺀다. 질문만 빼면 답변이 허공에 뜬다.
+            if follows is not None and follows.role == "ANSWER":
+                removed.append(follows.turn_uid)
+                index += 1
+            continue
+        keep.append(turn)
+        index += 1
+
+    if not removed:
+        return segment, outline, []
+
+    beats = [b for i, b in enumerate(outline.get("beats", [])) if i not in dropped_beats]
+    trimmed_outline = dict(outline, beats=beats, pairs=len(beats))
+    return segment.model_copy(update={"turns": keep}), trimmed_outline, removed
+
+
 def verify(
     segment: Segment,
     facts: FactSet,
