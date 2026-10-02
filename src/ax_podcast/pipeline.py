@@ -304,6 +304,9 @@ def _script_loop(
     # 막힌 것을 "J1 재작성 초과"로 적으면, 호출된 적 없는 심판을 의심하게 된다.
     last_gate = _CODE_GATE
     last_codes: list[str] = []
+    #: 직전 시도가 걸린 자리. 같은 자리가 또 걸리면 다시 써도 안 풀린다.
+    previous: set[tuple[str, str]] | None = None
+    stuck = False
     for attempt in range(1, limit + 1):
         run.attempts = attempt
         if attempt == 1:
@@ -329,6 +332,11 @@ def _script_loop(
             violations = script_report.violations()
             last_gate = _CODE_GATE
             last_codes = sorted({f.code for f in script_report.hard})
+            signature = {(f.code, f.turn_uid) for f in script_report.hard}
+            if signature == previous:
+                stuck = True
+                break
+            previous = signature
             continue
 
         verdict, j1_report = j1.judge_article(
@@ -348,9 +356,21 @@ def _script_loop(
         violations = j1.violations_from(verdict, skip=j1_report.report_tier_turns)
         last_gate = _J1_GATE
         last_codes = sorted({v.question_id for v in violations})
+        signature = {(v.turn_uid, v.span) for v in violations}
+        if signature == previous:
+            stuck = True
+            break
+        previous = signature
 
     detail = f" ({', '.join(last_codes)})" if last_codes else ""
-    run.dropped_reason = f"{last_gate} {limit}회 실패{detail} — 사람 검토 큐"
+    if stuck:
+        # 같은 자리가 같은 이유로 또 걸렸다. 한 번 더 써도 같은 결과이고,
+        # 남은 재시도는 돈만 쓴다 — 실측 A03은 3회가 전부 같은 위반이었다.
+        run.dropped_reason = (
+            f"{last_gate} — 같은 위반 반복{detail} · {run.attempts}회에서 중단 — 사람 검토 큐"
+        )
+    else:
+        run.dropped_reason = f"{last_gate} {limit}회 실패{detail} — 사람 검토 큐"
     return None, run
 
 

@@ -252,8 +252,8 @@ def test_article_failing_j1_is_dropped_not_fatal(workspace: Path, monkeypatch):
     assert [a.article_ref for a in report.kept] == ["A01", "A03"]
 
 
-def test_dropped_article_leaves_its_attempts_on_disk(workspace: Path, monkeypatch):
-    """3회가 전부 같은 span이면 구조적 문제, 매번 다르면 Judge 오탐 의심이다."""
+def test_repeated_j1_violation_stops_before_the_limit(workspace: Path, monkeypatch):
+    """같은 자리가 같은 이유로 또 걸리면 다시 써도 안 풀린다. 남은 재시도는 돈만 쓴다."""
     from ax_podcast.judges import j1_factuality
 
     original = j1_factuality.judge_article
@@ -271,8 +271,13 @@ def test_dropped_article_leaves_its_attempts_on_disk(workspace: Path, monkeypatc
     _, report, store = run(workspace, count=1, config=config)
 
     assert not report.passed()
-    for attempt in (1, 2, 3):
-        assert store.exists(*store.j1_attempt("A01", attempt))
+    assert store.exists(*store.j1_attempt("A01", 1))
+    assert store.exists(*store.j1_attempt("A01", 2)), "한 번은 다시 써봐야 반복인지 안다"
+    assert not store.exists(*store.j1_attempt("A01", 3)), "3회째는 돈만 쓴다"
+
+    reason = report.dropped[0].dropped_reason
+    assert "같은 위반 반복" in reason, reason
+    assert "J1" in reason, reason
 
 
 def _always_fails_the_code_gate(monkeypatch):
@@ -312,13 +317,26 @@ def test_check_findings_are_written_for_every_attempt(workspace: Path, monkeypat
     _always_fails_the_code_gate(monkeypatch)
     _, _, store = run(workspace, count=1)
 
-    for attempt in (1, 2, 3):
+    for attempt in (1, 2):
         path = store.path(*store.script_checks("A01", attempt))
         assert path.exists(), f"{attempt}차 검사 결과가 없다"
         saved = json.loads(path.read_text(encoding="utf-8"))
         assert saved["passed"] is False
         assert [f["code"] for f in saved["hard"]] == ["EMPTY_TEXT"]
         assert saved["hard"][0]["turn_uid"] == "A01.T007"
+
+
+def test_repeated_code_violation_stops_before_the_limit(workspace: Path, monkeypatch):
+    """실측 A03은 3회가 전부 같은 EMPTY_TEXT 였다. pro 호출 하나가 통째로 낭비였다."""
+    _always_fails_the_code_gate(monkeypatch)
+    _, report, store = run(workspace, count=1)
+
+    assert report.dropped[0].attempts == 2
+    assert not store.exists(*store.script_checks("A01", 3))
+
+    reason = report.dropped[0].dropped_reason
+    assert "같은 위반 반복" in reason, reason
+    assert "EMPTY_TEXT" in reason, reason
 
 
 def test_passing_article_also_records_its_checks(workspace: Path):
