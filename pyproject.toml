@@ -25,6 +25,13 @@ salience = [
     "torch>=2.3",
     "transformers>=4.40",
 ]
+# TTS. 계획(tts/plan.py)은 이것 없이 돌아야 한다 — 넘기는 단위가 자연스러움을
+# 좌우하므로 소리를 만들지 않고도 검증되어야 한다.
+tts = [
+    "torch>=2.3",
+    "pydub>=0.25",
+    "soundfile>=0.12",
+]
 
 [project.scripts]
 ax-podcast = "ax_podcast.cli:main"
