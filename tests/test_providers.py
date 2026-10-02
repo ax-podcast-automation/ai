@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -402,6 +403,62 @@ def test_anthropic_empty_prompt_is_not_retryable():
     with pytest.raises(ProviderError) as e:
         anthropic_body(req=LLMRequest())
     assert not e.value.retryable
+
+
+# ── gemini — 사고 토큰 예산 ──────────────────────────────────────────
+
+
+class _GeminiStub:
+    """SDK 자리에 끼운다. 넘어간 config 를 붙잡고 정해둔 응답을 돌려준다."""
+
+    def __init__(self, text: str = '{"ok": true}', finish_reason: object = "STOP") -> None:
+        self.text = text
+        self.finish_reason = finish_reason
+        self.config = None
+        self.models = self
+
+    def generate_content(self, *, model, contents, config):
+        self.config = config
+        candidate = SimpleNamespace(finish_reason=self.finish_reason)
+        return SimpleNamespace(
+            text=self.text,
+            candidates=[candidate],
+            usage_metadata=SimpleNamespace(
+                prompt_token_count=1, candidates_token_count=2, cached_content_token_count=0
+            ),
+        )
+
+
+def _gemini(stub: _GeminiStub, **kwargs) -> GeminiProvider:
+    provider = GeminiProvider("g-1", **kwargs)
+    provider._client = stub
+    return provider
+
+
+def test_gemini_adds_headroom_so_thinking_does_not_eat_the_answer():
+    """Gemini 3은 사고 토큰을 max_output_tokens 에서 깎는다.
+
+    단계는 답변 예산만 말한다. 사고 몫을 얹지 않으면 답이 중간에 잘리고,
+    잘린 JSON은 파서에서 "닫히지 않았습니다"로 터져 원인이 보이지 않는다.
+    """
+    stub = _GeminiStub()
+    provider = _gemini(stub, thinking_headroom=4096)
+    provider.complete(LLMRequest(prompt="써라", max_tokens=8192))
+    assert stub.config.max_output_tokens == 8192 + 4096
+
+
+def test_gemini_truncated_output_names_the_token_ceiling():
+    """상한에 닿은 응답을 그대로 흘리면 JSON 파서가 엉뚱한 곳에서 터진다."""
+    stub = _GeminiStub(text='{"cards": [', finish_reason=SimpleNamespace(name="MAX_TOKENS"))
+    with pytest.raises(ProviderError) as e:
+        _gemini(stub).complete(LLMRequest(prompt="써라", max_tokens=8192))
+    assert "토큰 상한" in str(e.value)
+    assert not e.value.retryable, "여유분을 늘려야 풀린다. 재시도로는 안 풀린다"
+
+
+def test_gemini_plain_finish_reason_still_passes():
+    """SDK가 enum을 쓰든 문자열을 쓰든 정상 종료는 통과해야 한다."""
+    assert _gemini(_GeminiStub()).complete(LLMRequest(prompt="써라")).text == '{"ok": true}'
 
 
 # ── assert_distinct — 생성자와 심판 분리 ─────────────────────────────
