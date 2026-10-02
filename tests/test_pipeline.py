@@ -275,6 +275,60 @@ def test_dropped_article_leaves_its_attempts_on_disk(workspace: Path, monkeypatc
         assert store.exists(*store.j1_attempt("A01", attempt))
 
 
+def _always_fails_the_code_gate(monkeypatch):
+    """코드 검사가 매번 같은 하드 위반을 잡는 상태를 만든다 — 실측 A03이 그랬다."""
+    from ax_podcast.stages import p3_script
+    from ax_podcast.text import checks
+
+    original = p3_script.verify
+
+    def with_an_empty_question(segment, facts, outline, **kw):
+        report = original(segment, facts, outline, **kw)
+        report.findings.append(
+            checks.Finding("EMPTY_TEXT", f"{segment.article_ref}.T007", "FOLLOWUP_Q 본문이 비었습니다")
+        )
+        return report
+
+    monkeypatch.setattr(p3_script, "verify", with_an_empty_question)
+
+
+def test_code_gate_drop_does_not_blame_j1(workspace: Path, monkeypatch):
+    """코드 검사에서 막힌 것을 "J1 재작성 초과"로 적으면, 호출된 적 없는 심판을 의심한다.
+
+    실측에서 그랬다 — A03은 J1 판정 기록이 하나도 없는데 사유는 J1을 가리켰다.
+    """
+    _always_fails_the_code_gate(monkeypatch)
+    _, report, store = run(workspace, count=1)
+
+    reason = report.dropped[0].dropped_reason
+    assert "코드 검사" in reason, reason
+    assert "J1" not in reason, reason
+    assert "EMPTY_TEXT" in reason, "무엇이 막았는지 사유에 있어야 한다"
+    assert not store.exists(*store.j1_attempt("A01", 1)), "코드가 잡으면 J1을 부르지 않는다"
+
+
+def test_check_findings_are_written_for_every_attempt(workspace: Path, monkeypatch):
+    """드롭된 기사는 대본이 안 써진다. 이 파일이 사유를 말하는 유일한 기록이다."""
+    _always_fails_the_code_gate(monkeypatch)
+    _, _, store = run(workspace, count=1)
+
+    for attempt in (1, 2, 3):
+        path = store.path(*store.script_checks("A01", attempt))
+        assert path.exists(), f"{attempt}차 검사 결과가 없다"
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        assert saved["passed"] is False
+        assert [f["code"] for f in saved["hard"]] == ["EMPTY_TEXT"]
+        assert saved["hard"][0]["turn_uid"] == "A01.T007"
+
+
+def test_passing_article_also_records_its_checks(workspace: Path):
+    """통과한 기사의 리포트 항목도 남아야 추세를 볼 수 있다."""
+    _, _, store = run(workspace, count=1)
+    saved = json.loads(store.path(*store.script_checks("A01", 1)).read_text(encoding="utf-8"))
+    assert saved["passed"] is True
+    assert saved["hard"] == []
+
+
 def test_all_articles_dropped_stops_the_episode(workspace: Path, monkeypatch):
     from ax_podcast.stages import p1_facts
 

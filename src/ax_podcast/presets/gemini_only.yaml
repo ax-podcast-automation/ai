@@ -1,0 +1,45 @@
+gates:
+  asymmetric_resample: false
+  intro_strict: true
+length:
+  facts_per_pair: 2.0
+  max_pairs: 4
+  min_pairs: 2
+  target_seconds:
+  - 420
+  - 600
+models:
+  j1: gemini:gemini-3.8-flash
+  j2: gemini:gemini-3.8-flash
+  p1: gemini:gemini-3.8-flash
+  p2b: gemini:gemini-2.5-flash
+  p3: gemini:gemini-2.5-flash
+  p4b: gemini:gemini-2.5-flash
+  p5b: gemini:gemini-2.5-flash
+program_name: 둥실둥실
+retry:
+  abstain_resample: 3
+  j1_rewrite: 3
+  j2_bridge: 3
+runs_dir: runs
+salience:
+  checkpoint: null
+  encoder: klue/bert-base
+  required: false
+selection:
+  coverage_threshold: 1.0
+  max_speakers: 3
+  mmr_lambda: 0.6
+  similarity: lexical
+tts:
+  language: Korean
+  model: Qwen/Qwen3-TTS-12Hz-0.6B-Base
+  provider: qwen3-tts
+  ref_channels: 1
+  ref_sample_rate: 16000
+  ref_texts: {}
+  turn_pause_ms: 800
+  voices:
+    ANCHOR: legacy/tts/anchor_sample.mp3
+    REPORTER: legacy/tts/reporter2_sample.mp3
+  x_vector_only_mode: true

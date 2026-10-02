@@ -79,6 +79,10 @@ class ArtifactStore:
     def script_attempt(self, ref: str, n: int) -> tuple[str, ...]:
         return ("p3", "attempts", ref, f"{n}.json")
 
+    def script_checks(self, ref: str, n: int) -> tuple[str, ...]:
+        """P3 결정론 검사 결과. 드롭된 기사는 이것만이 사유를 말해준다."""
+        return ("p3", "checks", ref, f"{n}.json")
+
     def j1_attempt(self, ref: str, n: int) -> tuple[str, ...]:
         return ("j1", ref, f"attempt_{n}.json")
 

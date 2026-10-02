@@ -252,6 +252,31 @@ def run_article(
     return run
 
 
+#: 드롭 사유에 쓰는 게이트 이름. 둘은 비용도 성격도 다르다 — 코드 검사는 공짜이고
+#: 정답이 결정론적이며, J1은 호출마다 돈이 들고 판정이 들어간다.
+_CODE_GATE = "코드 검사"
+_J1_GATE = "J1 재작성"
+
+
+def _findings_json(report: object) -> dict:
+    """검사 결과를 아티팩트로 남긴다.
+
+    드롭된 기사는 대본이 안 써지므로, 이 파일이 **왜 떨어졌는지 말해주는 유일한 기록**이다.
+    없으면 저장된 대본에 검사를 다시 돌려야 사유를 알 수 있다 — 실제로 그랬다.
+    """
+
+    def rows(findings):
+        return [{"code": f.code, "turn_uid": f.turn_uid, "detail": f.detail} for f in findings]
+
+    return {
+        "article_ref": report.article_ref,
+        "attempt": report.attempt,
+        "passed": report.passed(),
+        "hard": rows(report.hard),
+        "soft": rows(report.soft),
+    }
+
+
 def _script_loop(
     facts: FactSet,
     outline: dict,
@@ -275,6 +300,10 @@ def _script_loop(
 
     segment = None
     violations: list = []
+    # 어느 게이트가 마지막으로 막았는가. 드롭 사유에 그대로 들어간다 — 코드 검사에서
+    # 막힌 것을 "J1 재작성 초과"로 적으면, 호출된 적 없는 심판을 의심하게 된다.
+    last_gate = _CODE_GATE
+    last_codes: list[str] = []
     for attempt in range(1, limit + 1):
         run.attempts = attempt
         if attempt == 1:
@@ -293,10 +322,13 @@ def _script_loop(
             )
         run.script_reports.append(script_report)
         store.write_model(segment, *store.script_attempt(ref, attempt))
+        store.write_json(_findings_json(script_report), *store.script_checks(ref, attempt))
 
         if not script_report.passed():
             # 코드가 잡은 것. J1을 호출하지 않고 바로 다시 쓴다.
             violations = script_report.violations()
+            last_gate = _CODE_GATE
+            last_codes = sorted({f.code for f in script_report.hard})
             continue
 
         verdict, j1_report = j1.judge_article(
@@ -314,8 +346,11 @@ def _script_loop(
             return j1.mark_verified(segment, j1_report), run
 
         violations = j1.violations_from(verdict, skip=j1_report.report_tier_turns)
+        last_gate = _J1_GATE
+        last_codes = sorted({v.question_id for v in violations})
 
-    run.dropped_reason = f"J1 재작성 {limit}회 초과 — 사람 검토 큐"
+    detail = f" ({', '.join(last_codes)})" if last_codes else ""
+    run.dropped_reason = f"{last_gate} {limit}회 실패{detail} — 사람 검토 큐"
     return None, run
 
 
