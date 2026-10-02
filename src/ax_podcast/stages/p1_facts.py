@@ -36,8 +36,15 @@ import re
 from dataclasses import dataclass, field
 from datetime import date
 
+from pydantic import ValidationError
+
+from .. import prompts
+from ..config import SalienceConfig
 from ..contracts import Article, FactCard, FactSet
+from ..providers import LLMProvider, LLMRequest
+from ..salience import SalienceReport, SalienceScorer, apply_salience
 from ..text import names
+from ..text.jsonish import parse_object
 
 #: 카드와 원문을 대조할 때 쓰는 숫자 토큰. `20.7` `3,247` `85` `2026`
 NUMBER = re.compile(r"\d[\d,.]*\d|\d")
@@ -89,6 +96,12 @@ class ExtractionReport:
     unresolved_abbreviations: list[str] = field(default_factory=list)
     #: 전망 문단이라 카드로 만들지 않은 문장.
     skipped_outlook: list[str] = field(default_factory=list)
+    #: 계약을 통과하지 못해 버린 카드. (본문 일부, 이유)
+    #: 조용히 버리면 그 사실이 방송에서 사라진 것을 아무도 모른다.
+    invalid_cards: list[tuple[str, str]] = field(default_factory=list)
+    #: 어느 모델·어느 프롬프트 버전의 출력인가. 캘리브레이션 라벨이 여기 묶인다.
+    model: str | None = None
+    prompt_digest: str | None = None
 
     @property
     def is_clean(self) -> bool:
@@ -115,6 +128,17 @@ class ExtractionReport:
         return " · ".join(bits) or "이상 없음"
 
 
+def _date_numbers(dates: list[date]) -> set[str]:
+    """절대 날짜가 카드 text에 정당하게 넣을 수 있는 숫자 토큰.
+
+    좁게 잡는다 — 그 날짜의 연·월·일뿐이다. 넓히면 숫자 검사가 무력해진다.
+    """
+    out: set[str] = set()
+    for d in dates:
+        out.update({str(d.year), str(d.month), str(d.day), f"{d.month:02d}", f"{d.day:02d}"})
+    return out
+
+
 def verify(article: Article, facts: FactSet, broadcast_date: date) -> ExtractionReport:
     """LLM이 뽑은 카드를 원문과 결정론적으로 대조한다.
 
@@ -129,8 +153,13 @@ def verify(article: Article, facts: FactSet, broadcast_date: date) -> Extraction
     published = article.published_at or broadcast_date
 
     for card in facts.cards:
-        # 숫자 — 카드는 원문에서 뽑은 것이라 표현 자유도가 없다
-        extra = numbers_in(card.text) - body_numbers
+        # 숫자 — 카드는 원문에서 뽑은 것이라 표현 자유도가 없다.
+        #
+        # 단, 날짜 절대화가 넣은 숫자는 빼야 한다. `지난 8월 21일` → `2026년 8월 21일`
+        # 에서 연도는 원문 본문에 없다(CMS 헤더에 있고 P0이 떼어낸다). 이걸 빼지 않으면
+        # 절대화한 카드마다 오탐이 하나씩 붙어 이 검사가 쓸 수 없게 된다.
+        # 날짜가 말이 되는지는 implausible_dates 가 따로 본다.
+        extra = numbers_in(card.text) - body_numbers - _date_numbers(card.absolute_dates)
         if extra:
             report.fabricated_numbers.append((card.fact_id, extra))
 
@@ -170,14 +199,235 @@ def is_outlook_sentence(text: str) -> bool:
     return bool(OUTLOOK_TAIL.search(text))
 
 
-def score_salience(article: Article) -> Article:
-    """P1a — 문장별 중요도. 기존 학습 모델(klue/bert-base + 문장간 transformer).
+def score_salience(
+    article: Article,
+    config: SalienceConfig | None = None,
+    *,
+    scorer: SalienceScorer | None = None,
+) -> tuple[Article, SalienceReport]:
+    """P1a — 문장별 중요도. 직접 학습한 모델(klue/bert-base + 문장간 transformer).
 
     점수를 매기기만 하고 문장을 버리지 않는다. 버리면 그 사실이 영원히 사라진다.
+
+    체크포인트(477MB)·transformers·토크나이저 중 하나라도 없으면 **건너뛰고
+    리포트에 남긴다.** 멈추면 사실성 검증까지 같이 멈추는데, 그게 이 파이프라인의
+    본체다. 조용한 품질 저하를 막아야 하는 측정에서는 `salience.required: true`.
+
+    Args:
+        scorer: 미리 만들어 둔 채점기. 에피소드 안의 기사마다 체크포인트를
+            다시 올리면 기사 수만큼 477MB를 읽는다.
     """
-    raise NotImplementedError("P1a — legacy/salience 를 이식하고 체크포인트 경로 연결")
+    config = config or SalienceConfig()
+    report = SalienceReport(article_ref=article.article_ref)
+
+    if not article.units:
+        report.skipped_reason = "문장이 없습니다 (P0 split_units 확인)"
+        return article, report
+
+    if scorer is None:
+        if not config.checkpoint:
+            report.skipped_reason = (
+                "체크포인트 경로가 없습니다 (salience.checkpoint 또는 AX_SALIENCE_CHECKPOINT)"
+            )
+        elif not config.checkpoint.exists():
+            report.skipped_reason = f"체크포인트가 없습니다: {config.checkpoint}"
+        if report.skipped_reason:
+            return _skipped(article, report, config)
+        scorer = SalienceScorer(
+            config.checkpoint,  # type: ignore[arg-type]
+            encoder=config.encoder,
+            max_token_length=config.max_token_length,
+            max_sentences=config.max_sentences,
+            device=config.device,
+        )
+
+    try:
+        scores = scorer.score([u.text for u in article.units])
+    except ImportError as e:
+        # transformers 미설치. 설치 환경 문제이고 기사 내용과 무관하다.
+        report.skipped_reason = f"의존성이 없습니다: {e}"
+        return _skipped(article, report, config)
+    except (OSError, RuntimeError) as e:
+        # 토크나이저 다운로드 실패, 체크포인트 불일치, 메모리 부족 등.
+        report.skipped_reason = f"채점 실패: {e}"
+        return _skipped(article, report, config)
+
+    report.scored = len(scores)
+    report.chunks = max(1, -(-len(scores) // scorer.max_sentences))
+    report.device = scorer.device
+    return apply_salience(article, scores), report
 
 
-def extract(article: Article, broadcast_date: date) -> tuple[FactSet, ExtractionReport]:
-    """P1b — 팩트카드 추출. 기사 전체를 한 번에 본다(맥락이 필요하다)."""
-    raise NotImplementedError("P1b — provider 배관 후 착수")
+def _skipped(
+    article: Article, report: SalienceReport, config: SalienceConfig
+) -> tuple[Article, SalienceReport]:
+    """건너뛴 경우. required면 여기서 멈춘다."""
+    if config.required:
+        raise RuntimeError(
+            f"{article.article_ref}: P1a 가 필요한데 돌지 못했습니다 — {report.skipped_reason}"
+        )
+    return article, report
+
+
+def numbered_sentences(article: Article) -> str:
+    """프롬프트에 넣을 문장 목록. 모델이 쓸 수 있는 id를 여기서 정한다.
+
+        [A01.U003] 1972년 도입 이후 …
+
+    id를 보여주지 않으면 source_unit_ids 를 지어내고, 그러면 검토 화면이 근거를
+    되짚어 올라갈 종점을 잃는다.
+    """
+    return "\n".join(f"[{u.unit_id}] {u.text}" for u in article.units)
+
+
+def _normalize_unit_ids(raw: object, article_ref: str, known: set[str]) -> list[str]:
+    """`U003` 처럼 접두를 뺀 id를 받아준다. 실재하지 않는 id는 그대로 둔다.
+
+    고쳐서 맞추지 않는다 — verify()가 dangling_units 로 잡아 리포트에 남겨야 한다.
+    """
+    if not isinstance(raw, list):
+        return []
+    out: list[str] = []
+    for item in raw:
+        if not isinstance(item, str):
+            continue
+        uid = item.strip()
+        if uid and not uid.startswith(f"{article_ref}.") and uid.upper().startswith("U"):
+            uid = f"{article_ref}.{uid.upper()}"
+        if uid and uid not in out:
+            out.append(uid)
+    _ = known
+    return out
+
+
+def _clean_speaker(raw: object) -> str | None:
+    """괄호 안 학과·학번을 뗀다. TTS가 학번을 `이천이십`으로 읽으면 방송이 망가진다.
+
+    프롬프트가 이미 요구하지만, 지켜졌는지를 코드가 다시 확인한다 —
+    결정론으로 할 수 있는 일을 모델의 성실성에 맡기지 않는다.
+    """
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    return names.strip_affiliation_paren(raw.strip()) or None
+
+
+#: 방송 표기는 작은따옴표로 통일한다 (R-FACT-03). 카드 text 가 기사의 큰따옴표를
+#: 그대로 들고 오면 하류의 결정론 검사가 카드 때문에 걸린다 — 공급자가 금지된 것을
+#: 공급하는 셈이다. 여기서 한 번 치우면 그 계열이 전부 사라진다.
+QUOTE_STYLE = {"“": "'", "”": "'", "‘": "'", "’": "'", '"': "'"}
+
+
+def normalize_quote_style(text: str) -> str:
+    """카드 본문의 따옴표를 작은따옴표로. 글자는 건드리지 않는다."""
+    for source, target in QUOTE_STYLE.items():
+        text = text.replace(source, target)
+    return text
+
+
+def _clean_quote(raw: object) -> str | None:
+    """감싼 따옴표를 뗀다. quote에는 알맹이만 넣는다 (docs/README.md 5번).
+
+    따옴표 종류는 표기 문제이지 인용 변형이 아니므로, 대조는 알맹이끼리 한다.
+    """
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    return raw.strip().strip("\"'“”‘’").strip() or None
+
+
+def _reason(exc: Exception) -> str:
+    """사람이 읽을 탈락 이유. pydantic 기본 문자열은 문서 URL로 끝나 쓸모가 없다."""
+    if isinstance(exc, ValidationError):
+        errors = exc.errors()
+        if errors:
+            msg = str(errors[0].get("msg", "")).removeprefix("Value error, ")
+            return msg or str(exc).splitlines()[0]
+    return str(exc).splitlines()[0]
+
+
+def build_cards(
+    payload: dict, article: Article, report: ExtractionReport
+) -> list[FactCard]:
+    """모델 응답을 계약으로 바꾼다. 통과하지 못한 카드는 버리지 않고 적는다.
+
+    **식별자는 코드가 만든다.** 모델이 fact_id를 중복으로 내거나 비워도 뒤 단계가
+    깨지지 않아야 한다 — P2·P3·J1이 전부 이 id로 카드를 가리킨다.
+    """
+    raw_cards = payload.get("cards")
+    if not isinstance(raw_cards, list):
+        raise ValueError(f"응답에 cards 배열이 없습니다: {sorted(payload)}")
+
+    known = {u.unit_id for u in article.units}
+    cards: list[FactCard] = []
+    for raw in raw_cards:
+        if not isinstance(raw, dict):
+            report.invalid_cards.append(("?", f"카드가 객체가 아닙니다: {raw!r:.80}"))
+            continue
+        fact_id = f"{article.article_ref}.F{len(cards) + 1:02d}"
+        try:
+            cards.append(
+                FactCard(
+                    fact_id=fact_id,
+                    article_ref=article.article_ref,
+                    type=raw.get("type", "FACT"),
+                    text=normalize_quote_style(str(raw.get("text", "")).strip()),
+                    speaker=_clean_speaker(raw.get("speaker")),
+                    quote=_clean_quote(raw.get("quote")),
+                    source_unit_ids=_normalize_unit_ids(
+                        raw.get("source_unit_ids"), article.article_ref, known
+                    ),
+                    absolute_dates=raw.get("absolute_dates") or [],
+                )
+            )
+        except (ValidationError, ValueError) as e:
+            # 계약을 통과하지 못한 카드. 조용히 버리면 그 사실이 방송에서 사라진 것을
+            # 아무도 모른다. 원문 일부와 함께 적어둔다.
+            snippet = str(raw.get("text", ""))[:60]
+            report.invalid_cards.append((snippet, _reason(e)))
+    return cards
+
+
+def extract(
+    article: Article,
+    broadcast_date: date,
+    provider: LLMProvider,
+    *,
+    prompt_name: str = "p1_extract",
+) -> tuple[FactSet, ExtractionReport]:
+    """P1b — 팩트카드 추출. 기사 전체를 한 번에 본다(맥락이 필요하다).
+
+    프리픽스 캐싱을 쓰지 않는다. 기사마다 한 번 호출하므로 공유되는 앞부분이
+    지시문뿐이고, 에피소드 4건이면 아껴지는 토큰이 미미하다. 캐싱이 값을 하는 곳은
+    턴마다 호출되며 같은 팩트카드를 보는 J1이다.
+
+    Returns:
+        (FactSet, ExtractionReport). 리포트는 막지 않고 기록한다 — P1에는 Judge가
+        없으므로 이것이 유일한 관측 지점이다.
+    """
+    published = article.published_at or broadcast_date
+    prompt = prompts.render(
+        prompt_name,
+        title=article.title,
+        published_at=published.isoformat(),
+        year=published.year,
+        article_ref=article.article_ref,
+        numbered_sentences=numbered_sentences(article),
+    )
+
+    response = provider.complete(
+        LLMRequest(prompt=prompt, json_mode=True, temperature=0.0, max_tokens=8192)
+    )
+
+    report = ExtractionReport(article_ref=article.article_ref)
+    cards = build_cards(parse_object(response.text), article, report)
+    facts = FactSet(article_ref=article.article_ref, cards=cards)
+
+    # 기자의 전망 문장은 카드로 만들지 않는다. 무엇을 뺐는지 남긴다.
+    report.skipped_outlook = [u.text for u in article.units if is_outlook_sentence(u.text)]
+
+    # 결정론 후처리. 여기가 P1의 유일한 관측 지점이다.
+    merged = verify(article, facts, broadcast_date)
+    merged.invalid_cards = report.invalid_cards
+    merged.skipped_outlook = report.skipped_outlook
+    merged.model = response.model
+    merged.prompt_digest = prompts.digest(prompt_name)
+    return facts, merged

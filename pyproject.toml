@@ -9,8 +9,32 @@ dependencies = [
 ]
 
 # 웹을 모른다. FastAPI·uvicorn은 backend 쪽 의존성이다.
+#
+# provider SDK는 선택 의존이다. 쓰는 것만 설치하면 되고, 설치 없이도
+# 결정론 단계와 `fake` provider로 파이프라인 배선이 돌아야 한다.
 [project.optional-dependencies]
 dev = ["pytest>=8.0", "ruff>=0.4"]
+providers = [
+    "google-genai>=1.0", # gemini — 생성
+    "anthropic>=0.40",   # claude — 심판 (기본 경로)
+    "boto3>=1.34",       # bedrock — 심판 대안 (AWS를 써야 할 때)
+]
+# P1a 문장 중요도. 체크포인트(477MB)는 별도로 받는다 — AX_SALIENCE_CHECKPOINT.
+# 없으면 P1a를 건너뛰고 리포트에 남긴다. 사실성 검증은 그대로 돈다.
+salience = [
+    "torch>=2.3",
+    "transformers>=4.40",
+]
+# TTS. 계획(tts/plan.py)은 이것 없이 돌아야 한다 — 넘기는 단위가 자연스러움을
+# 좌우하므로 소리를 만들지 않고도 검증되어야 한다.
+# pydub 을 쓰지 않는다 — ffmpeg 가 시스템에 깔려 있어야 하고 환경마다 되다 안 되다 한다.
+# soundfile(libsndfile 1.2)이 mp3 를 직접 읽고 쓰며 soxr 가 리샘플링한다. 둘 다 바퀴다.
+tts = [
+    "torch>=2.3",
+    "soundfile>=0.13",
+    "soxr>=0.5",
+    "qwen-tts>=0.1.1",
+]
 
 [project.scripts]
 ax-podcast = "ax_podcast.cli:main"

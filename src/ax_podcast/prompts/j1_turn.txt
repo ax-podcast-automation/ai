@@ -1,0 +1,50 @@
+【 검증 대상 】
+
+turn_uid: {turn_uid}
+화자: {speaker}
+역할: {role}
+선언된 근거 카드: {declared_fact_ids}
+
+발화:
+{turn_text}
+
+═══════════════════════════════════════════════════
+
+【 출력 】
+
+JSON만 출력하십시오. Q1·Q2·Q3 세 문항에 각각 답합니다.
+
+{{
+  "turn_uid": "{turn_uid}",
+  "answers": [
+    {{
+      "question_id": "Q1",
+      "verdict": "PASS",
+      "grounding_fact_ids": [],
+      "explanation": "…"
+    }},
+    {{
+      "question_id": "Q2",
+      "verdict": "VIOLATION",
+      "span": "대본에서 그대로 복사한 문자열",
+      "explanation": "…"
+    }},
+    {{
+      "question_id": "Q3",
+      "verdict": "PASS",
+      "explanation": "…"
+    }}
+  ]
+}}
+
+필드 규칙
+
+  PASS       explanation 필수. Q1은 grounding_fact_ids 를 함께 넣을 수 있습니다
+  VIOLATION  span 과 explanation 필수. Q3는 subtype 필수
+             (MISATTRIBUTED | UNATTRIBUTED | QUOTE_ALTERED)
+             MISATTRIBUTED 는 expected_source, QUOTE_ALTERED 는 expected_quote 를 함께
+  ABSTAIN    explanation 필수
+
+verdict 이외의 통과/불통과 판정 필드를 만들지 마십시오.
+violation_type 을 출력하지 마십시오 — 코드가 question_id 에서 유도합니다.
+span 을 요약하거나 수정하지 마십시오. 원문 그대로 복사해야 합니다.

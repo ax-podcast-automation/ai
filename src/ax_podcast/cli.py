@@ -62,8 +62,52 @@ def cmd_schema(args: argparse.Namespace) -> int:
 
 
 def cmd_run(args: argparse.Namespace) -> int:
-    Config.load(args.config)
-    raise SystemExit("파이프라인 미구현 — 단계 스텁부터 채울 것 (docs/roadmap.md)")
+    """파이프라인 실행. 서버 없이 돌아야 캘리브레이션 실험 속도가 유지된다."""
+    from .contracts import Manifest, new_run_id
+    from .pipeline import run_episode
+    from .providers import StageProviders
+    from .run.store import ArtifactStore
+
+    config = Config.load(args.config)
+    manifest = Manifest.model_validate_json(
+        Path(args.manifest).read_text(encoding="utf-8")
+    )
+
+    models = dict(config.models)
+    if args.rehearse:
+        # 키 없이 에피소드 하나를 끝까지 뽑는다. 배관이 끊긴 자리가 즉시 드러나고,
+        # P5a 가 숫자를 맞게 읽는지 소리로 들어볼 대본이 나온다.
+        # 캘리브레이션 숫자는 여기서 나오지 않는다.
+        models = {stage: f"rehearsal:rehearsal-{stage}" for stage in models}
+
+    store = ArtifactStore(args.runs_dir or config.runs_dir, args.run_id or new_run_id())
+    script, report = run_episode(
+        manifest,
+        config,
+        store,
+        providers=StageProviders(models),
+        root=args.root,
+        voices_root=args.voices_root,
+        with_audio=args.audio,
+    )
+
+    print(f"run_id: {store.run_id}")
+    print(f"산출물: {store.root}")
+    print(f"결과:   {report.summary()}")
+    for article in report.articles:
+        print(f"  {article.summary()}")
+    if report.tts_result is not None and not report.tts_result.rendered:
+        print(f"  TTS 건너뜀: {report.tts_result.skipped_reason}")
+    if report.plan and report.plan.warnings:
+        print("  TTS 경고:")
+        for warning in report.plan.warnings:
+            print(f"    - {warning}")
+    if args.print_script:
+        print()
+        for turn in script.all_turns():
+            who = "앵커  " if turn.speaker == "ANCHOR" else "리포터"
+            print(f"{who} {turn.text}\n")
+    return 0 if report.passed() else 1
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -82,6 +126,21 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("run", help="파이프라인 실행")
     p.add_argument("--manifest", required=True)
+    p.add_argument("--runs-dir", default=None, help="산출물 루트 (기본: config)")
+    p.add_argument("--run-id", default=None, help="이어서 돌릴 run_id")
+    p.add_argument("--root", default=".", help="manifest storage_key 의 기준 (붙여넣은 본문)")
+    p.add_argument(
+        "--voices-root",
+        default=None,
+        help="config 참조 음성 경로의 기준 (기본: 현재 디렉터리). --root 와 다르다",
+    )
+    p.add_argument(
+        "--rehearse",
+        action="store_true",
+        help="API 키 없이 끝까지 돌린다. 배선·아티팩트·P5a 확인용. 품질 판단 금지",
+    )
+    p.add_argument("--audio", action="store_true", help="TTS로 소리까지 만든다")
+    p.add_argument("--print-script", action="store_true", help="완성 대본을 출력한다")
     p.set_defaults(func=cmd_run)
 
     args = parser.parse_args(argv)
