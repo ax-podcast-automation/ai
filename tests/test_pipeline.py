@@ -319,6 +319,52 @@ def test_bridge_count_is_segments_minus_one(workspace: Path):
     assert store.exists(*store.bridge("X.BR.A02-A03"))
 
 
+# ── 소리 — 건너뛰어도 조용히 넘어가지 않는다 ─────────────────────────
+
+
+def test_audio_skip_reason_reaches_the_report(workspace: Path):
+    """두 시간을 기다린 끝에 파일이 없는 것을 알게 되면 안 된다.
+
+    참조 음성이 없으면 건너뛰는 것이 맞다. 다만 **이유가 리포트에 올라와야** 한다.
+    """
+    config = Config.load()
+    config.tts = {**config.tts, "voices": {"ANCHOR": "없는파일.mp3"}}
+    _, report, _ = run(workspace, count=1, config=config, with_audio=True)
+
+    assert report.tts_result is not None
+    assert not report.tts_result.rendered
+    assert report.tts_result.skipped_reason
+    assert report.tts_result.skipped_reason in report.summary()
+
+
+def test_voices_root_is_separate_from_the_manifest_root(workspace: Path):
+    """본문은 사용자 데이터이고 참조 음성은 레포 자산이다.
+
+    하나로 묶으면 자료를 어디에 두느냐에 따라 음성이 사라진다 — 실제로 그렇게 됐다.
+    """
+    repo = Path(__file__).resolve().parent.parent
+    config = Config.load()
+    store = ArtifactStore(workspace / "runs", "r_voices")
+    _, report = run_episode(
+        manifest_of(1),
+        config,
+        store,
+        providers=rehearsal(config),
+        root=workspace,
+        voices_root=repo,
+    )
+    assert report.plan.warnings == [], report.plan.warnings
+    for path in report.plan.voices.values():
+        assert Path(path).exists(), path
+
+
+def test_audio_is_not_rendered_by_default(workspace: Path):
+    """대본까지의 검증에 오디오 라이브러리가 필요해서는 안 된다."""
+    _, report, _ = run(workspace, count=1)
+    assert report.tts_result is None
+    assert report.plan is not None
+
+
 # ── 생성자와 심판 분리 ───────────────────────────────────────────────
 
 

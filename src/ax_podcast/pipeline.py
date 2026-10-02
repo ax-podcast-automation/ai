@@ -108,6 +108,8 @@ class RunReport:
     j2_report: object | None = None
     bridge_retries: int = 0
     plan: TTSPlan | None = None
+    #: 소리를 만들었는가. `--audio` 없이 돌면 None 이다.
+    tts_result: object | None = None
     meta: RunMeta | None = None
     stopped_reason: str | None = None
 
@@ -139,6 +141,8 @@ class RunReport:
             bits.append(self.j2_report.summary())
         if self.plan is not None:
             bits.append(f"TTS {self.plan.summary()}")
+        if self.tts_result is not None:
+            bits.append(self.tts_result.summary())
         return " · ".join(bits)
 
 
@@ -326,6 +330,7 @@ def run_episode(
     providers: StageProviders | None = None,
     articles: list[Article] | None = None,
     root: Path | str = ".",
+    voices_root: Path | str | None = None,
     with_audio: bool = False,
 ) -> tuple[EpisodeScript, RunReport]:
     """에피소드 하나를 끝까지 만든다.
@@ -333,6 +338,10 @@ def run_episode(
     Args:
         articles: 이미 구조화된 기사. 서비스가 사용자 입력 발행일을 들고 있을 때 쓴다.
             없으면 manifest의 `storage_key` 에서 읽는다.
+        root: manifest 의 `storage_key` 를 푸는 기준. 붙여넣은 본문이 있는 곳이다.
+        voices_root: config 의 참조 음성 경로를 푸는 기준. 기본은 현재 디렉터리다.
+            `root` 와 **분리해야 한다** — 본문은 사용자 데이터이고 참조 음성은 레포
+            자산이다. 하나로 묶으면 자료를 어디에 두느냐에 따라 음성이 사라진다.
         with_audio: True면 소리까지 만든다. 기본은 계획만 — 대본까지의 검증에
             오디오 라이브러리가 필요해서는 안 된다.
     """
@@ -413,7 +422,9 @@ def run_episode(
     normalized = p5.normalize(assembled)
     store.write_model(normalized, *store.normalized())
 
-    report.plan = build_plan(normalized, voices_from_config(config.tts, root=root))
+    report.plan = build_plan(
+        normalized, voices_from_config(config.tts, root=voices_root or Path.cwd())
+    )
     store.write_json(
         {
             "calls": report.plan.calls,
@@ -437,7 +448,11 @@ def run_episode(
     if with_audio:
         from .tts.qwen import cloner_from_config, render
 
-        render(report.plan, store.root, cloner=cloner_from_config(config.tts))
+        # 결과를 리포트에 담는다. 건너뛴 이유를 버리면 조용한 실패가 된다 —
+        # 두 시간을 기다린 끝에 파일이 없는 것을 알게 되는 종류의 사고다.
+        report.tts_result = render(
+            report.plan, store.root, cloner=cloner_from_config(config.tts)
+        )
 
     report.meta = _meta(manifest, store, report, providers)
     store.write_model(report.meta, "meta.json")

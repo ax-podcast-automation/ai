@@ -87,6 +87,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         store,
         providers=StageProviders(models),
         root=args.root,
+        voices_root=args.voices_root,
         with_audio=args.audio,
     )
 
@@ -95,6 +96,8 @@ def cmd_run(args: argparse.Namespace) -> int:
     print(f"결과:   {report.summary()}")
     for article in report.articles:
         print(f"  {article.summary()}")
+    if report.tts_result is not None and not report.tts_result.rendered:
+        print(f"  TTS 건너뜀: {report.tts_result.skipped_reason}")
     if report.plan and report.plan.warnings:
         print("  TTS 경고:")
         for warning in report.plan.warnings:
@@ -125,7 +128,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--manifest", required=True)
     p.add_argument("--runs-dir", default=None, help="산출물 루트 (기본: config)")
     p.add_argument("--run-id", default=None, help="이어서 돌릴 run_id")
-    p.add_argument("--root", default=".", help="storage_key·참조음성 상대 경로의 기준")
+    p.add_argument("--root", default=".", help="manifest storage_key 의 기준 (붙여넣은 본문)")
+    p.add_argument(
+        "--voices-root",
+        default=None,
+        help="config 참조 음성 경로의 기준 (기본: 현재 디렉터리). --root 와 다르다",
+    )
     p.add_argument(
         "--rehearse",
         action="store_true",
