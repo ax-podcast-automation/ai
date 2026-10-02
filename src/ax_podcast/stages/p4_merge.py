@@ -463,13 +463,14 @@ def assemble(
             if is_last:
                 report.lead_last_inserted = True
 
-        turns[0] = intro.model_copy(
-            update={
-                "parts": parts,
-                "text": text,
-                "role": role,
-            }
-        )
+        update: dict = {"parts": parts, "text": text, "role": role}
+        if not is_first:
+            # 브릿지 part 가 붙으면서 이 턴에 **아무도 보지 않은 문장**이 섞였다.
+            # 턴 수준 verified_by 를 비워야 `EpisodeScript.unverified()` 가 J2에게
+            # 이 턴을 넘긴다. 누가 무엇을 봤는지는 part 수준 필드가 들고 있다 —
+            # headline 은 J1, recap·bridge 는 아직 None.
+            update["verified_by"] = None
+        turns[0] = intro.model_copy(update=update)
         segments.append(segment.model_copy(update={"turns": turns}))
 
     assembled = script.model_copy(
