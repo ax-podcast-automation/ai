@@ -5,9 +5,24 @@
     모델            Qwen/Qwen3-TTS-12Hz-0.6B-Base
     호출            generate_voice_clone
     참조 오디오      16kHz 모노로 변환해서 넣는다. 스테레오면 음질이 깨진다
-    x_vector_only   True
+    x_vector_only   True (아카이브 설정). 아래 참고
     묶음 단위        한 번에 통째로. 문장으로 쪼개지 않는다
     묵음            화자가 바뀌는 자리에만 0.8초
+
+참조 음성이 무엇을 전달하는가 — 설정에 달렸다
+--------------------------------------------
+패키지 소스가 두 모드를 명시한다.
+
+    x_vector_only_mode=True   화자 임베딩**만** 쓴다. ref_text·ref_code 는 무시된다.
+                              → **음색만 전달되고 말투·억양은 전달되지 않는다.**
+                                 억양은 전부 텍스트(구두점)와 모델의 prior 에서 나온다
+    x_vector_only_mode=False  ICL 모드가 자동으로 켜진다. ref_text 가 **필수**다 —
+                              모델이 참조 텍스트 + 참조 speech code 를 조건으로 이어 쓴다.
+                              → 말투가 전달될 수 있다
+
+아카이브 코드가 True 였으므로 지금까지 참조 음성은 음색만 바꿨다. 말투를 가져오려면
+False 로 두고 **참조 음성의 전사**를 줘야 한다. 전사가 없으면 켤 수 없으므로 config 에
+`ref_texts` 로 받고, 없으면 True 로 되돌린다 — 틀린 전사로 ICL 을 켜면 발음이 망가진다.
 
 마지막 둘이 실측으로 얻은 것이다. 쪼개면 억양이 끊기고, 문장마다 묵음을 넣으면
 더 끊긴다. 자세한 것은 `tts/plan.py`.
@@ -66,14 +81,28 @@ class QwenVoiceCloner:
         model: str = DEFAULT_MODEL,
         language: str = DEFAULT_LANGUAGE,
         x_vector_only_mode: bool = True,
+        ref_texts: dict[str, str] | None = None,
         device: str | None = None,
     ) -> None:
         self.model_name = model
         self.language = language
         self.x_vector_only_mode = x_vector_only_mode
+        #: 화자 → 참조 음성의 전사. ICL 모드에 필수다.
+        self.ref_texts = dict(ref_texts or {})
         self._device_hint = device
         self._model = None
         self._device: str | None = None
+
+    def mode_for(self, speaker: str) -> tuple[bool, str | None]:
+        """(x_vector_only_mode, ref_text). 전사가 없으면 ICL 을 켜지 않는다.
+
+        틀린 전사로 ICL 을 켜면 모델이 그 텍스트를 읽은 것으로 간주해 발음이 망가진다.
+        말투를 얻으려다 내용을 잃는 거래는 하지 않는다.
+        """
+        ref_text = self.ref_texts.get(speaker)
+        if self.x_vector_only_mode or not ref_text:
+            return True, None
+        return False, ref_text
 
     @property
     def device(self) -> str | None:
@@ -100,14 +129,18 @@ class QwenVoiceCloner:
         )
         self._device = device
 
-    def synthesize(self, text: str, ref_audio: Path) -> tuple[object, int]:
+    def synthesize(
+        self, text: str, ref_audio: Path, *, speaker: str = ""
+    ) -> tuple[object, int]:
         """(파형, 샘플레이트). 묶음 하나를 통째로 넘긴다."""
         self._load()
+        x_vector_only, ref_text = self.mode_for(speaker)
         wavs, sample_rate = self._model.generate_voice_clone(
             text=text,
             language=self.language,
             ref_audio=str(ref_audio),
-            x_vector_only_mode=self.x_vector_only_mode,
+            ref_text=ref_text,
+            x_vector_only_mode=x_vector_only,
         )
         return wavs[0], sample_rate
 
@@ -173,7 +206,9 @@ def render(
         for clip in plan.clips:
             path = out / "tts" / f"{clip.clip_id}.wav"
             path.parent.mkdir(parents=True, exist_ok=True)
-            wav, sample_rate = cloner.synthesize(clip.text, refs[clip.speaker])
+            wav, sample_rate = cloner.synthesize(
+                clip.text, refs[clip.speaker], speaker=clip.speaker
+            )
             wav = np.asarray(wav, dtype="float32").reshape(-1)
             sf.write(str(path), wav, sample_rate)
             result.clips.append(path)
@@ -215,6 +250,7 @@ def cloner_from_config(tts: dict) -> QwenVoiceCloner:
         model=tts.get("model", DEFAULT_MODEL),
         language=tts.get("language", DEFAULT_LANGUAGE),
         x_vector_only_mode=tts.get("x_vector_only_mode", True),
+        ref_texts=tts.get("ref_texts") or {},
         device=tts.get("device"),
     )
 

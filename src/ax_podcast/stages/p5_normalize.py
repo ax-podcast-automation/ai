@@ -27,7 +27,7 @@ P5가 전부 코드가 되면서 J3 폐기 근거가 오히려 단단해졌다. 
 자연스러움은 어디서 오는가
 ------------------------
   1. 숫자·단위를 맞게 읽는 것      ← 틀리면 그 순간 기계가 된다. 가장 큰 기여
-  2. 모델의 호흡을 방해하지 않는 것  ← 쉼표·묵음을 덧붙이지 않는다
+  2. 모델의 호흡을 방해하지 않는 것  ← 쉼표·묵음을 덧붙이지 않고, 끄는 쉼표는 끊는다
   3. 묶음을 통째로 넘기는 것        ← 문장마다 쪼개면 운율이 끊긴다 (TTS 단계)
   4. 읽을 수 없는 것을 미리 치우는 것 ← 괄호·영문·기호·학번
 """
@@ -41,6 +41,17 @@ from ..text.korean_numbers import NATIVE_COUNTERS, SINO_DIGITS, read_number, sin
 
 #: 값 보존 비교에서 무시하는 문자. P5b가 건드려도 되는 범위가 이것뿐이다.
 PUNCT = re.compile(r"[.,!?\s]")
+
+#: 문장 머리의 짧은 응답어 뒤 쉼표. **실측** — 쉼표를 두면 TTS가 `네` 에서 음을 올리며
+#: 끌어서 어색해진다. 느낌표가 음을 꺾은 것과 같은 계열이고 해법도 같다: 끌지 말고 끊는다.
+#:
+#: 마침표가 종결 억양을 주고 다음 문장을 새로 시작시킨다. 레퍼런스 고정 문구
+#: (`네, 그럼 첫 번째 소식입니다.`, `네, 오늘도 중요한 소식들이…`)가 전부 이 모양이라
+#: 규칙 하나가 에피소드 전체에 걸린다.
+#:
+#: 한 음절 응답어에만 적용한다. `맞습니다`·`그렇습니다` 는 이미 종결어미로 끝나 같은
+#: 문제가 없고, 넓히면 쉼표가 뜻을 가르는 자리까지 건드린다.
+OPENER_COMMA = re.compile(r"(?:\A|(?<=[.?!]\s))(네|예)\s*,\s*")
 
 #: TTS가 읽지 않거나 잘못 읽는 따옴표. 인용 경계는 `~라고 말했습니다`가 이미 표시한다.
 QUOTE_MARKS = re.compile(r"[\"'“”‘’]")
@@ -228,6 +239,7 @@ def normalize_numbers(text: str) -> str:
     망가진다.
     """
     text = QUOTE_MARKS.sub("", text)
+    text = OPENER_COMMA.sub(_cut_opener, text)
     text = _strip_parens(text)
     text = DOTTED_NUMBERS.sub(lambda m: _read_dotted(m.group()), text)
     text = DATE.sub(lambda m: _read_date(m), text)
@@ -256,6 +268,15 @@ def _read_magnitude(match: re.Match[str]) -> str:
     """
     number, unit = match.group(1).replace(",", ""), match.group(2)
     return sino(int(number) * MAGNITUDES[unit])
+
+
+def _cut_opener(match: "re.Match[str]") -> str:
+    """`네, ` → `네. ` — 끌지 말고 끊는다.
+
+    치환 문자열에 역참조를 쓰지 않고 함수로 둔다. 이스케이프가 한 번 꼬이면
+    제어문자가 대본에 들어가고, 그건 소리로만 드러난다.
+    """
+    return f"{match.group(1)}. "
 
 
 def _strip_parens(text: str) -> str:

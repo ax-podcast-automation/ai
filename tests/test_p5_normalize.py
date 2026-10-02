@@ -207,6 +207,47 @@ def test_middle_dot_becomes_a_space():
     assert p5.normalize_numbers("교육·인재 분야") == "교육 인재 분야"
 
 
+# ── 끄는 쉼표를 끊는다 ───────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("네, 그럼 첫 번째 소식입니다.", "네. 그럼 첫 번째 소식입니다."),
+        ("네, 오늘도 중요한 소식들이 기다리고 있습니다.", "네. 오늘도 중요한 소식들이 기다리고 있습니다."),
+        ("네, 고생하셨습니다.", "네. 고생하셨습니다."),
+        ("예, 그렇습니다.", "예. 그렇습니다."),
+    ],
+)
+def test_opener_comma_becomes_a_full_stop(raw: str, expected: str):
+    """실측 — `네,` 의 쉼표가 TTS를 음을 올리며 끌게 만든다.
+
+    느낌표가 음을 꺾은 것과 같은 계열이고 해법도 같다: 끌지 말고 끊는다.
+    레퍼런스 고정 문구가 전부 이 모양이라 규칙 하나가 에피소드 전체에 걸린다.
+    """
+    assert p5.normalize_numbers(raw) == expected
+
+
+def test_opener_rule_applies_after_a_sentence_end_too():
+    assert p5.normalize_numbers("앞 문장입니다. 네, 맞습니다.") == "앞 문장입니다. 네. 맞습니다."
+
+
+def test_opener_rule_leaves_mid_sentence_commas_alone():
+    """문장 머리가 아니면 쉼표가 뜻을 가르는 자리일 수 있다."""
+    assert p5.normalize_numbers("그렇다면 네, 알겠습니다.") == "그렇다면 네, 알겠습니다."
+
+
+def test_opener_rule_is_limited_to_one_syllable_responses():
+    """`맞습니다`·`그렇습니다` 는 이미 종결어미로 끝나 같은 문제가 없다."""
+    assert p5.normalize_numbers("맞습니다, 하락세입니다.") == "맞습니다, 하락세입니다."
+
+
+def test_no_control_characters_leak_into_the_script():
+    """역참조 이스케이프가 한 번 꼬여 제어문자가 들어갔었다. 소리로만 드러나는 사고다."""
+    out = p5.normalize_numbers("네, 그럼 첫 번째 소식입니다. 20.7%입니다.")
+    assert all(ord(ch) >= 32 for ch in out), repr(out)
+
+
 # ── P5b — 기본값 꺼짐 ────────────────────────────────────────────────
 
 

@@ -130,7 +130,8 @@ def test_episode_reads_as_broadcast(workspace: Path):
 
     assert turns[0].text.startswith("가장 빠르고 정확한 오늘의 소식")
     assert "이천이십육년 구월 이십구일 화요일" in turns[0].text, "날짜를 코드가 읽기까지 만든다"
-    assert script.segments[0].turns[0].text.startswith("네, 그럼 첫 번째 소식입니다.")
+    # P5a 가 `네,` 를 `네.` 로 끊는다 — 쉼표를 두면 TTS가 음을 올리며 끌어 어색해진다.
+    assert script.segments[0].turns[0].text.startswith("네. 그럼 첫 번째 소식입니다.")
     assert "이제 오늘 준비한 마지막 소식이네요" in script.segments[-1].turns[0].text
     assert turns[-1].text.endswith("지금까지 둥실둥실이었습니다.")
 

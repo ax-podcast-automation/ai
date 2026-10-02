@@ -112,7 +112,16 @@ tts:
   provider: qwen3-tts
   model: Qwen/Qwen3-TTS-12Hz-0.6B-Base
   language: Korean
+  # 참조 음성이 무엇을 전달하는가가 이 값에 달렸다 (패키지 소스 확인).
+  #   true   화자 임베딩만. **음색만 전달되고 말투·억양은 전달되지 않는다**
+  #   false  ICL 모드. 참조 speech code 까지 조건으로 써서 말투가 전달될 수 있다.
+  #          단 ref_texts 에 **참조 음성의 전사**가 있어야 한다
+  #
+  # 아카이브 코드가 true 였으므로 지금까지 음색만 바뀌었다. 말투를 가져오려면
+  # 아래 ref_texts 를 채우고 false 로 바꾼다. 전사가 없으면 코드가 true 로 되돌린다 —
+  # 틀린 전사로 ICL 을 켜면 모델이 그 텍스트를 읽은 것으로 간주해 발음이 망가진다.
   x_vector_only_mode: true
+  ref_texts: {} # {ANCHOR: "참조 음성에서 실제로 말한 내용", REPORTER: "…"}
   # 참조 오디오는 16kHz 모노로 변환해서 넣는다. 스테레오면 음질이 깨진다.
   ref_sample_rate: 16000
   ref_channels: 1
