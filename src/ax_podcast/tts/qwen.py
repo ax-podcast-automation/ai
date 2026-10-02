@@ -14,6 +14,15 @@
 
 의존성이 없으면 소리를 만들지 않고 계획만 돌려준다 — 대본까지의 모든 단계는
 오디오 라이브러리 없이 검증되어야 한다.
+
+오디오 입출력을 pydub 로 하지 않는다
+----------------------------------
+legacy 코드는 pydub 을 썼고 그러면 **ffmpeg 가 시스템에 깔려 있어야 한다.** mp3 읽기와
+쓰기 둘 다 외부 실행 파일을 타므로, 환경마다 되기도 안 되기도 한다.
+
+`soundfile`(libsndfile 1.2)이 mp3 를 직접 읽고 쓴다. 리샘플링은 `soxr` 가 한다.
+둘 다 바퀴로 설치되는 파이썬 패키지라 시스템 의존이 사라진다. 참조 음성이
+44.1kHz 스테레오인 것도 여기서 처리한다 — 그대로 넣으면 음질이 깨진다.
 """
 
 from __future__ import annotations
@@ -106,14 +115,18 @@ class QwenVoiceCloner:
 def prepare_reference(source: Path | str, target: Path) -> Path:
     """참조 오디오를 16kHz 모노 wav로 변환한다.
 
-    목소리 톤이 변조되지 않게 하는 핵심이다. 스테레오를 그대로 넣으면 음질이 깨진다.
+    목소리 톤이 변조되지 않게 하는 핵심이다. 아카이브의 두 샘플은 44.1kHz 스테레오이고,
+    그대로 넣으면 음질이 깨진다.
     """
-    from pydub import AudioSegment
+    import soundfile as sf
+    import soxr
 
     target.parent.mkdir(parents=True, exist_ok=True)
-    audio = AudioSegment.from_file(str(source))
-    audio = audio.set_frame_rate(REF_SAMPLE_RATE).set_channels(REF_CHANNELS)
-    audio.export(str(target), format="wav")
+    data, rate = sf.read(str(source), dtype="float32", always_2d=True)
+    mono = data.mean(axis=1) if REF_CHANNELS == 1 else data
+    if rate != REF_SAMPLE_RATE:
+        mono = soxr.resample(mono, rate, REF_SAMPLE_RATE)
+    sf.write(str(target), mono, REF_SAMPLE_RATE)
     return target
 
 
@@ -138,8 +151,9 @@ def render(
         return result
 
     try:
-        import soundfile  # noqa: F401
-        from pydub import AudioSegment
+        import numpy as np
+        import soundfile as sf
+        import soxr  # noqa: F401
     except ImportError as e:
         result.skipped_reason = f"의존성이 없습니다: {e}"
         return result
@@ -153,28 +167,32 @@ def render(
         result.skipped_reason = f"참조 음성 변환 실패: {e}"
         return result
 
-    import soundfile as sf
-
-    episode = AudioSegment.empty()
+    pieces: list = []
+    episode_rate: int | None = None
     try:
         for clip in plan.clips:
             path = out / "tts" / f"{clip.clip_id}.wav"
             path.parent.mkdir(parents=True, exist_ok=True)
             wav, sample_rate = cloner.synthesize(clip.text, refs[clip.speaker])
+            wav = np.asarray(wav, dtype="float32").reshape(-1)
             sf.write(str(path), wav, sample_rate)
             result.clips.append(path)
 
-            episode += AudioSegment.from_wav(str(path))
+            if episode_rate is None:
+                episode_rate = sample_rate
+            elif sample_rate != episode_rate:
+                wav = soxr.resample(wav, sample_rate, episode_rate)
+            pieces.append(wav)
             if clip.pause_ms:
                 # 묵음은 화자가 바뀌는 자리에만. 문장마다 넣으면 억양이 끊긴다.
-                episode += AudioSegment.silent(duration=clip.pause_ms)
+                pieces.append(np.zeros(int(episode_rate * clip.pause_ms / 1000), dtype="float32"))
     except Exception as e:
         result.skipped_reason = f"합성 실패: {e}"
         return result
 
     result.device = cloner.device
     result.episode_path = out / "tts" / "episode.mp3"
-    episode.export(str(result.episode_path), format="mp3")
+    sf.write(str(result.episode_path), np.concatenate(pieces), episode_rate or 24_000)
 
     if not keep_clips:
         for path in result.clips:

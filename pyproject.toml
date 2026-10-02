@@ -27,10 +27,13 @@ salience = [
 ]
 # TTS. 계획(tts/plan.py)은 이것 없이 돌아야 한다 — 넘기는 단위가 자연스러움을
 # 좌우하므로 소리를 만들지 않고도 검증되어야 한다.
+# pydub 을 쓰지 않는다 — ffmpeg 가 시스템에 깔려 있어야 하고 환경마다 되다 안 되다 한다.
+# soundfile(libsndfile 1.2)이 mp3 를 직접 읽고 쓰며 soxr 가 리샘플링한다. 둘 다 바퀴다.
 tts = [
     "torch>=2.3",
-    "pydub>=0.25",
-    "soundfile>=0.12",
+    "soundfile>=0.13",
+    "soxr>=0.5",
+    "qwen-tts>=0.1.1",
 ]
 
 [project.scripts]
