@@ -23,7 +23,14 @@ def parse_object(text: str) -> dict:
     else:
         if isinstance(parsed, dict):
             return parsed
-        raise ValueError(f"JSON 객체가 아닙니다: {type(parsed).__name__}")
+        # 객체 하나를 리스트로 감싸 오는 모델이 있다. 설명을 덧붙이는 것과 같은 종류의
+        # 포장이므로 벗긴다 — 실측에서 J2 자연스러움 판정이 `[{...}]` 로 왔다.
+        if isinstance(parsed, list) and len(parsed) == 1 and isinstance(parsed[0], dict):
+            return parsed[0]
+        # 여럿이면 어느 것이 답인지 코드가 정할 수 없다. 조용히 첫 번째를 고르지 않는다.
+        raise ValueError(
+            f"JSON 객체가 아닙니다: {type(parsed).__name__} — {text[:200]!r}"
+        )
 
     start = text.find("{")
     if start == -1:
