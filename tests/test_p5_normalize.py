@@ -374,3 +374,57 @@ def test_normalize_does_not_touch_verification_marks():
     normalized = p5.normalize(script_of())
     assert normalized.segments[0].turns[0].verified_by == "J1"
     assert normalized.opening[0].verified_by == "code"
+
+
+# ── 약어 안의 단위 (회귀) ──────────────────────────────────────────────
+
+
+def test_broadcaster_names_survive_unit_conversion():
+    """`JTBC` 가 `J 테라바이트C` 가 되던 버그.
+
+    단위를 단순 치환하면 약어 안의 두 글자가 잡힌다. 뉴스 대본에서 방송사 이름이
+    깨지는 것은 치명적이라 영문 단위는 숫자 뒤에서만 바꾼다.
+    """
+    assert p5.normalize_numbers("저희 JTBC는") == "저희 제이티비씨는"
+    assert p5.normalize_numbers("MBC 뉴스") == "엠비씨 뉴스"
+    assert p5.normalize_numbers("KBS 보도") == "케이비에스 보도"
+
+
+def test_english_words_are_not_eaten_by_units():
+    """`Shanghai` 가 `S 헥타르ng 헥타르i` 가 되던 버그 (`ha`)."""
+    assert p5.normalize_numbers("Shanghai 공항") == "Shanghai 공항"
+
+
+def test_units_still_convert_after_numbers():
+    """경계를 넣었다고 단위 변환이 죽으면 안 된다."""
+    cases = {
+        "1,200kg": "천이백 킬로그램",
+        "2TB": "이 테라바이트",
+        "512MB": "오백십이 메가바이트",
+        "5kWh": "오 킬로와트시",
+        "100km": "백 킬로미터",
+        "10ha": "십 헥타르",
+        "60Hz": "육십 헤르츠",
+        "25°C": "이십오 도",
+    }
+    for raw, expected in cases.items():
+        assert p5.normalize_numbers(raw) == expected, raw
+
+
+# ── 달 이름의 불규칙 (회귀) ────────────────────────────────────────────
+
+
+def test_june_and_october_are_irregular():
+    """6월은 `육월`이 아니라 유월, 10월은 `십월`이 아니라 시월이다."""
+    assert p5.normalize_numbers("6월") == "유월"
+    assert p5.normalize_numbers("10월") == "시월"
+
+
+def test_other_months_are_regular():
+    for month, expected in [(1, "일월"), (5, "오월"), (9, "구월"), (11, "십일월"), (12, "십이월")]:
+        assert p5.normalize_numbers(f"{month}월") == expected
+
+
+def test_date_form_uses_the_same_month_readings():
+    assert p5.normalize_numbers("2026.06.05") == "이천이십육년 유월 오일"
+    assert p5.normalize_numbers("2026.10.30") == "이천이십육년 시월 삼십일"

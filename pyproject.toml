@@ -34,6 +34,9 @@ tts = [
     "soundfile>=0.13",
     "soxr>=0.5",
     "qwen-tts>=0.1.1",
+    # 클립 음량 맞추기와 -19 LUFS 정규화. 순수 파이썬이라 시스템 의존이 없다.
+    # 없으면 RMS 폴백으로 클립만 맞춘다 (tts/loudness.py).
+    "pyloudnorm>=0.1.1",
 ]
 
 [project.scripts]

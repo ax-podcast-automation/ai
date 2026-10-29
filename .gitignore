@@ -237,3 +237,10 @@ outputs/
 # 참고 레퍼런스 대본 원문 — 저작권상 리포에 넣지 않는다.
 # 코드가 참조하는 것은 측정치와 구조이지 문장 자체가 아니다.
 docs/reference/scripts/
+
+# 레포에 넣지 않는 자료 (docs/tts-improvement-log.md §13)
+# 실존 인물 음성, 외부 기사 원문, 그 음성으로 만든 결과물. 공개 레포라 로컬·aurora 에만 둔다.
+/refs/
+/sources/
+/manifest.json
+/ab_results/
