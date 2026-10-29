@@ -56,48 +56,61 @@ OPENER_COMMA = re.compile(r"(?:\A|(?<=[.?!]\s))(네|예)\s*,\s*")
 #: TTS가 읽지 않거나 잘못 읽는 따옴표. 인용 경계는 `~라고 말했습니다`가 이미 표시한다.
 QUOTE_MARKS = re.compile(r"[\"'“”‘’]")
 
-#: 기호 단위 → 한글. 긴 것부터 맞춰야 `%포인트`가 `%`로 먼저 잡히지 않는다.
-UNITS: tuple[tuple[str, str], ...] = (
+#: 기호 단위 → 한글. 영문이 아니므로 약어 안에서 잘못 잡힐 일이 없어 그대로 치환한다.
+#: 긴 것부터 맞춰야 `%포인트`가 `%`로 먼저 잡히지 않는다.
+SYMBOL_UNITS: tuple[tuple[str, str], ...] = (
     ("%포인트", "퍼센트 포인트"),
     ("%p", "퍼센트 포인트"),
     ("㎸A", "킬로볼트암페어"),
-    ("kVA", "킬로볼트암페어"),
     ("㎸", "킬로볼트"),
-    ("kV", "킬로볼트"),
     ("㎡", "제곱미터"),
     ("㎢", "제곱킬로미터"),
     ("㎞", "킬로미터"),
-    ("km", "킬로미터"),
     ("㎏", "킬로그램"),
-    ("kg", "킬로그램"),
     ("㎝", "센티미터"),
-    ("cm", "센티미터"),
     ("㎜", "밀리미터"),
-    ("mm", "밀리미터"),
     ("㎖", "밀리리터"),
-    ("ml", "밀리리터"),
-    ("GWh", "기가와트시"),
-    ("MWh", "메가와트시"),
-    ("kWh", "킬로와트시"),
-    ("GW", "기가와트"),
-    ("MW", "메가와트"),
-    ("kW", "킬로와트"),
-    ("TB", "테라바이트"),
-    ("GB", "기가바이트"),
-    ("MB", "메가바이트"),
-    ("KB", "킬로바이트"),
-    ("GHz", "기가헤르츠"),
-    ("MHz", "메가헤르츠"),
-    ("Hz", "헤르츠"),
     ("℃", "도"),
-    ("°C", "도"),
     ("㎈", "칼로리"),
-    ("ha", "헥타르"),
-    ("%", "퍼센트"),
     ("％", "퍼센트"),
+    ("%", "퍼센트"),
     ("$", "달러"),
     ("￦", "원"),
     ("㎥", "세제곱미터"),
+)
+
+#: 영문 단위 → 한글. **숫자 뒤에서만** 바꾼다 (_read_units 주석의 JTBC·MBC·KBS 사례).
+ASCII_UNITS = {
+    "kVA": "킬로볼트암페어",
+    "GWh": "기가와트시",
+    "MWh": "메가와트시",
+    "kWh": "킬로와트시",
+    "GHz": "기가헤르츠",
+    "MHz": "메가헤르츠",
+    "kV": "킬로볼트",
+    "km": "킬로미터",
+    "kg": "킬로그램",
+    "cm": "센티미터",
+    "mm": "밀리미터",
+    "ml": "밀리리터",
+    "GW": "기가와트",
+    "MW": "메가와트",
+    "kW": "킬로와트",
+    "TB": "테라바이트",
+    "GB": "기가바이트",
+    "MB": "메가바이트",
+    "KB": "킬로바이트",
+    "Hz": "헤르츠",
+    "ha": "헥타르",
+    "°C": "도",
+}
+
+#: 숫자 뒤에 붙은 영문 단위만 잡는다. 뒤에 영문이 더 붙으면 단위가 아니라 단어다.
+#: 긴 것부터 맞춰야 `kWh` 가 `kW` 로 먼저 잡히지 않는다.
+ASCII_UNIT = re.compile(
+    r"(?<=\d)\s*("
+    + "|".join(re.escape(u) for u in sorted(ASCII_UNITS, key=len, reverse=True))
+    + r")(?![A-Za-z])"
 )
 
 #: 영문 한 글자의 한국어 읽기.
@@ -298,9 +311,18 @@ def _read_dotted(token: str) -> str:
     return "".join(sino(int(digit)) for digit in token.replace("·", ""))
 
 
+#: 달 이름의 불규칙. 6월은 `육월`이 아니라 **유월**, 10월은 `십월`이 아니라 **시월**이다.
+#: 한자어 수사를 그대로 붙이면 둘 다 틀린다. 날짜는 뉴스에서 매 꼭지 나오므로 비싸다.
+MONTH_READINGS = {6: "유", 10: "시"}
+
+
+def read_month(month: int) -> str:
+    return MONTH_READINGS.get(month, sino(month))
+
+
 def _read_date(match: re.Match[str]) -> str:
     year, month, day = (int(g) for g in match.groups())
-    return f"{sino(year)}년 {sino(month)}월 {sino(day)}일"
+    return f"{sino(year)}년 {read_month(month)}월 {sino(day)}일"
 
 
 def _read_time(match: re.Match[str]) -> str:
@@ -311,9 +333,22 @@ def _read_time(match: re.Match[str]) -> str:
 
 
 def _read_units(text: str) -> str:
-    """기호를 한글로. 앞에 공백을 넣어 숫자와 단위가 붙어 읽히지 않게 한다."""
+    """기호를 한글로. 앞에 공백을 넣어 숫자와 단위가 붙어 읽히지 않게 한다.
+
+    영문 단위는 **숫자 뒤에서만** 바꾼다. 단순 치환을 하면 약어 안에 든 두 글자가
+    잡힌다 — 실제로 깨졌던 것들이다.
+
+        JTBC  →  J 테라바이트C      (`TB`)
+        MBC   →  메가바이트C         (`MB`)
+        KBS   →  킬로바이트S         (`KB`)
+        Shanghai → S 헥타르ng 헥타르i  (`ha`)
+
+    뉴스 대본에서 방송사 이름이 깨지는 것은 치명적이라 경계를 둔다. 기호 단위(`%`, `㎸`,
+    `℃` 등)는 영문이 아니므로 이 문제가 없고 그대로 치환한다.
+    """
     text = SHORT_UNIT.sub(lambda m: " " + SHORT_UNITS[m.group(1)], text)
-    for symbol, korean in UNITS:
+    text = ASCII_UNIT.sub(lambda m: " " + ASCII_UNITS[m.group(1)], text)
+    for symbol, korean in SYMBOL_UNITS:
         text = text.replace(symbol, " " + korean)
     return text
 
@@ -321,7 +356,10 @@ def _read_units(text: str) -> str:
 def _read_counted(match: re.Match[str]) -> str:
     """숫자 + 조사. 조사가 체계를 고른다."""
     number, counter = match.group(1), match.group(2)
-    reading = read_number(number, counter)
+    if counter == "월" and number.isdigit() and 1 <= int(number) <= 12:
+        reading = read_month(int(number))
+    else:
+        reading = read_number(number, counter)
     joiner = "" if counter in ATTACHED_COUNTERS else " "
     return f"{reading}{joiner}{counter}"
 

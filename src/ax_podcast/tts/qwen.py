@@ -45,6 +45,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import loudness
 from .plan import REF_CHANNELS, REF_SAMPLE_RATE, Clip, TTSPlan
 
 DEFAULT_MODEL = "Qwen/Qwen3-TTS-12Hz-0.6B-Base"
@@ -61,6 +62,7 @@ class TTSResult:
     episode_path: Path | None = None
     skipped_reason: str | None = None
     device: str | None = None
+    loudness: loudness.LoudnessReport | None = None
 
     @property
     def rendered(self) -> bool:
@@ -69,7 +71,10 @@ class TTSResult:
     def summary(self) -> str:
         if self.skipped_reason:
             return f"건너뜀 — {self.skipped_reason} (계획: {self.plan.summary()})"
-        return f"{len(self.clips)}개 클립 → {self.episode_path} · {self.plan.summary()}"
+        bits = [f"{len(self.clips)}개 클립 → {self.episode_path}", self.plan.summary()]
+        if self.loudness is not None:
+            bits.append(self.loudness.summary())
+        return " · ".join(bits)
 
 
 class QwenVoiceCloner:
@@ -169,6 +174,8 @@ def render(
     *,
     cloner: QwenVoiceCloner | None = None,
     keep_clips: bool = True,
+    target_lufs: float = loudness.TARGET_LUFS,
+    peak_ceiling_db: float = loudness.PEAK_CEILING_DB,
 ) -> TTSResult:
     """계획대로 소리를 만든다. 의존성이 없으면 건너뛰고 계획만 남긴다."""
     out = Path(out_dir)
@@ -200,34 +207,57 @@ def render(
         result.skipped_reason = f"참조 음성 변환 실패: {e}"
         return result
 
-    pieces: list = []
+    # 합성을 먼저 끝내고 음량을 맞춘 뒤에 이어 붙인다. 클립 하나의 이득을 정하려면
+    # 다른 클립들의 측정값이 필요하므로(짧은 클립은 중앙값을 쓴다) 순서가 이래야 한다.
+    waves: list = []
+    clip_dir = out / "tts"
     episode_rate: int | None = None
     try:
         for clip in plan.clips:
-            path = out / "tts" / f"{clip.clip_id}.wav"
+            path = clip_dir / f"{clip.clip_id}.wav"
             path.parent.mkdir(parents=True, exist_ok=True)
             wav, sample_rate = cloner.synthesize(
                 clip.text, refs[clip.speaker], speaker=clip.speaker
             )
             wav = np.asarray(wav, dtype="float32").reshape(-1)
-            sf.write(str(path), wav, sample_rate)
-            result.clips.append(path)
-
             if episode_rate is None:
                 episode_rate = sample_rate
             elif sample_rate != episode_rate:
                 wav = soxr.resample(wav, sample_rate, episode_rate)
-            pieces.append(wav)
-            if clip.pause_ms:
-                # 묵음은 화자가 바뀌는 자리에만. 문장마다 넣으면 억양이 끊긴다.
-                pieces.append(np.zeros(int(episode_rate * clip.pause_ms / 1000), dtype="float32"))
+            # 합성 직후에 쓴다. 중간에 실패해도 그때까지 만든 것은 남아야 한다 —
+            # 한 에피소드가 수십 분이라 다시 돌리는 비용이 크다. 음량 보정은 아래에서
+            # 같은 경로에 덮어쓴다.
+            sf.write(str(path), wav, episode_rate)
+            result.clips.append(path)
+            waves.append(wav)
     except Exception as e:
         result.skipped_reason = f"합성 실패: {e}"
         return result
 
+    episode_rate = episode_rate or 24_000
+    report = loudness.match_clips(waves, episode_rate, target_lufs=target_lufs)
+
+    # 보정한 값으로 클립을 다시 쓴다. 따로 들어볼 때도 에피소드와 음량이 같아야 한다.
+    pieces: list = []
+    for path, clip, wav in zip(result.clips, plan.clips, waves):
+        sf.write(str(path), wav, episode_rate)
+        pieces.append(wav)
+        if clip.pause_ms:
+            # 묵음은 화자가 바뀌는 자리에만. 문장마다 넣으면 억양이 끊긴다.
+            pieces.append(np.zeros(int(episode_rate * clip.pause_ms / 1000), dtype="float32"))
+
+    episode = loudness.finalize(
+        np.concatenate(pieces),
+        episode_rate,
+        report,
+        target_lufs=target_lufs,
+        peak_ceiling_db=peak_ceiling_db,
+    )
+
     result.device = cloner.device
-    result.episode_path = out / "tts" / "episode.mp3"
-    sf.write(str(result.episode_path), np.concatenate(pieces), episode_rate or 24_000)
+    result.loudness = report
+    result.episode_path = clip_dir / "episode.mp3"
+    sf.write(str(result.episode_path), episode, episode_rate)
 
     if not keep_clips:
         for path in result.clips:

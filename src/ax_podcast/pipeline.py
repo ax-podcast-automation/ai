@@ -548,8 +548,14 @@ def run_episode(
 
         # 결과를 리포트에 담는다. 건너뛴 이유를 버리면 조용한 실패가 된다 —
         # 두 시간을 기다린 끝에 파일이 없는 것을 알게 되는 종류의 사고다.
+        from .tts.loudness import PEAK_CEILING_DB, TARGET_LUFS
+
         report.tts_result = render(
-            report.plan, store.root, cloner=cloner_from_config(config.tts)
+            report.plan,
+            store.root,
+            cloner=cloner_from_config(config.tts),
+            target_lufs=float(config.tts.get("target_lufs", TARGET_LUFS)),
+            peak_ceiling_db=float(config.tts.get("peak_ceiling_db", PEAK_CEILING_DB)),
         )
 
     report.meta = _meta(manifest, store, report, providers)
