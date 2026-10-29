@@ -1,6 +1,6 @@
 # TTS 품질 개선 — 진행 기록
 
-작성 2026-10-30 · 대상 `ax-podcast-automation/ai` · 브랜치 `feat/tts-quality` (HEAD `b47f30e`)
+작성 2026-10-30 · 대상 `ax-podcast-automation/ai` · 브랜치 `feat/tts-quality`
 선행 문서: [tts-handoff.md](tts-handoff.md). 이 문서의 `§` 번호는 전부 핸드오프 기준이다.
 
 핸드오프는 "무엇을, 왜" 였다. 이 문서는 그 뒤에 **실제로 돌려서 나온 숫자**, 그 숫자를 보고
@@ -29,8 +29,8 @@
 
 | # | 한 일 | 산출물 |
 |---|---|---|
-| 1 | 핸드오프 §1 패치 적용 | 커밋 `82e254a` |
-| 2 | 입력을 고정하는 TTS 전용 드라이버·sbatch | `dcd470f` |
+| 1 | 핸드오프 §1 패치 적용 | 커밋 `717dcc8` |
+| 2 | 입력을 고정하는 TTS 전용 드라이버·sbatch | `3c34e39` |
 | 3 | 새 에피소드(대학주보 5건)로 파이프라인 1회 실행 | `r_20261030T0124_a01e` — 2/5건만 생존 |
 | 4 | 드롭된 3건을 수기 보정해 5건 대본 동결 | `r_20261030_manual5` |
 | 5 | aurora 에서 A/B 실행 | job 117419 / 117420 |
@@ -38,7 +38,7 @@
 
 ---
 
-## 2. 패치 적용 (`82e254a`)
+## 2. 패치 적용 (`717dcc8`)
 
 ### 2-1. 적용 전 확인 — 참조 wav 가 맞는 파일인가
 
@@ -50,7 +50,7 @@
 | reporter | 48 kHz 모노 `pcm_s16le` | 17.97 s | -79.2 | **-73.8 dB** | -88.4 | -73.8 |
 
 소수점까지 일치 → 같은 출처·같은 구간. `refs/anchor.wav`, `refs/reporter.wav` 로 배치했다
-(`voices_root` 기본값이 `Path.cwd()` 라 `ai/` 기준으로 풀린다).
+(`voices_root` 기본값이 `Path.cwd()` 라 `ai/` 기준으로 풀린다). **레포에는 넣지 않는다** (§13).
 
 `Desktop/audio/*.webm` 3개는 자르기 전 유튜브 원본(Opus, **스테레오**)이고 쓰지 않았다.
 
@@ -68,17 +68,19 @@
 
 ### 2-3. 브랜치 베이스
 
-`feat/tts-quality` 는 `feat/pipeline-p1-to-tts`(`2a9016b`) 위에 있다. 그 브랜치가 main 보다
-6커밋 앞서 있고, 패치가 건드리는 `pipeline.py` 가 그 사이 102줄 달라졌다 — main 위로 rebase
-하면 패치가 의존하는 코드가 없다. **rebase 하지 않기로 했다.** 파이프라인 브랜치의 main
-머지는 TTS 와 무관한 별도 결정이다.
+`feat/tts-quality` 는 `feat/pipeline-p1-to-tts`(`2a9016b`) 위에 있다. 작업 당시 로컬 main 은
+그 브랜치보다 6커밋 뒤였고, 패치가 건드리는 `pipeline.py` 가 그 사이 102줄 달라졌다 — main 위로
+rebase 하면 패치가 의존하는 코드가 없다. **rebase 하지 않기로 했다.**
+
+나중에 확인해 보니 원격 main 에는 파이프라인 브랜치가 이미 PR #2(`231e9d2`)로 머지돼 있었다.
+로컬 main 이 오래된 것이었다. 그래서 TTS PR 은 main 으로 보내도 TTS 커밋만 들어가고 충돌이 없다.
 
 커밋할 때 `git add -A` 를 쓰지 않았다. `axsmoke/`(10-02 스모크 run 산출물 103개)가
 untracked 로 있어 TTS 커밋에 섞이기 때문이다. 경로를 명시해 담았다.
 
 ---
 
-## 3. 입력 고정 — 왜, 어떻게 (`dcd470f`)
+## 3. 입력 고정 — 왜, 어떻게 (`3c34e39`)
 
 ### 3-1. manifest 를 다시 돌리면 안 된다
 
@@ -120,7 +122,7 @@ sbatch tools/ab_render.sbatch <true|false> <출력 run_id> <대본 run_id>
 
 ### 4-1. 입력
 
-경희대 대학주보 기사 5건 (`sources/s01~s05.txt`, `manifest.json`, 커밋 `b47f30e`).
+경희대 대학주보 기사 5건 (`sources/s01~s05.txt`, `manifest.json` — **레포에 넣지 않는다**, §13).
 방송일 2026-10-30, 발행일은 전부 2026-10-26 (**추정값**). P0 결과 총 **155 units** — 사용자가
 검증한 155문장과 일치.
 
@@ -143,7 +145,7 @@ sbatch tools/ab_render.sbatch <true|false> <출력 run_id> <대본 run_id>
   ① 모델이 `2.5-flash` 로 낡았고 ② **`tts:` 블록이 패치 이전 상태**(0.6B, legacy mp3)였다.
   그대로 두면 이 프리셋으로 TTS 를 돌릴 때 조용히 옛 설정으로 되돌아간다
 
-`gemini_only.yaml` 만 고쳤다 (`1c1ad1d`). 모델은 참조 run 이 실제로 쓴 조합, tts 블록은
+`gemini_only.yaml` 만 고쳤다 (`a0fe21b`). 모델은 참조 run 이 실제로 쓴 조합, tts 블록은
 `default.yaml` 과 동일하게.
 
 ```
@@ -215,7 +217,7 @@ A/B 를 먼저 돌린다. **새로 쓰지 않고 1차 시도 출력에서 게이
 
 손으로 쓰거나 고친 part 는 `origin: "human"`, `verified_by: "human"`. 스키마(`contracts/common.py`)가
 이 값을 이미 갖고 있어 거짓 없이 기록된다. 변환기는 `tools/build_manual_episode.py`
-(`6a0b1f9`) — 지정한 치환이 일어나지 않으면 즉시 멈춘다.
+(`a7f5e78`) — 지정한 치환이 일어나지 않으면 즉시 멈춘다.
 
 **A02·A03·A04 본문과 모든 recap/bridge 는 J1·J2 를 거치지 않았다. 발표의 검증 수치에 쓰지 말 것.**
 
@@ -280,6 +282,21 @@ sbatch tools/ab_render.sbatch false r_ab_B_icl  r_20261030_manual5
 
 PowerShell 에서 `ssh aurora '...'` 로 보낼 때는 **작은따옴표**를 쓴다. 큰따옴표면 PowerShell 이
 `$USER` 등을 먼저 치환한다.
+
+위 명령은 첫 A/B 때 기준이다. 그 뒤 브랜치 이력을 다시 썼으므로(§13) aurora 를 갱신할 때는
+순서가 다르다. aurora 의 현재 브랜치는 `refs/` 를 추적하던 옛 이력이라, 새 이력으로 넘어가면
+git 이 `refs/` 를 **지운다.** 먼저 옮겨 두고 되돌린다.
+
+```bash
+# 로컬: git bundle create ..\ab.bundle 2a9016b..feat/tts-quality  → scp
+cd /data/jwook2480/ai
+cp -r refs /data/jwook2480/refs_keep
+git checkout --detach
+git fetch /data/jwook2480/ab.bundle +feat/tts-quality:feat/tts-quality
+git checkout feat/tts-quality
+cp -rn /data/jwook2480/refs_keep/. refs/
+md5sum refs/*.wav      # 로컬 ../private_assets/refs 와 같아야 한다
+```
 
 ### 6-3. Seraph 규정
 
@@ -479,14 +496,18 @@ numpy 는 user site-packages 에 있어 `python -I` 로는 import 되지 않는�
 
 | 커밋 | 내용 |
 |---|---|
-| `82e254a` | feat(tts): 1.7B 모델, 음량 정규화, P5a 약어·월 버그 수정, ICL 참조 |
-| `dcd470f` | tools: p5 출력에서 TTS만 재생성하는 드라이버와 A/B sbatch |
-| `1c1ad1d` | fix(preset): gemini_only 의 죽은 모델 ID 를 갈고 tts 블록을 default.yaml 과 맞춘다 |
-| `ca43cfd` | chore(sbatch): aurora 실측값 반영 |
-| `6a0b1f9` | tools: 수기 보정 5건 대본을 P5 산출물로 변환 (+ `draft_E20261030_khu5_5articles.md`) |
-| `b47f30e` | chore: E20261030_khu5 에피소드 입력 기사 5건 |
+| `717dcc8` | feat(tts): 1.7B 모델, 음량 정규화, P5a 약어·월 버그 수정, ICL 참조 |
+| `3c34e39` | tools: p5 출력에서 TTS만 재생성하는 드라이버와 A/B sbatch |
+| `a0fe21b` | fix(preset): gemini_only 의 죽은 모델 ID 를 갈고 tts 블록을 default.yaml 과 맞춘다 |
+| `2c2f968` | chore(sbatch): aurora 실측값 반영 |
+| `a7f5e78` | tools: 수기 보정 5건 대본을 P5 산출물로 변환 (+ `draft_E20261030_khu5_5articles.md`) |
+| `9c295ef` | docs: 이 문서 |
 
-`draft_E20261030_khu5_5articles.md` 는 `6a0b1f9` 시점 초안이라 이후 수정(A02 bridge 축약,
+이력을 다시 썼다(§13). 처음 푸시했던 해시(`82e254a` … `84af258`)는 더 이상 브랜치에 없고,
+`refs/`·`sources/`·`manifest.json` 만 추가하던 `b47f30e` 는 통째로 빠졌다. 이 노트북에는 옛 이력이
+로컬 브랜치 `backup/tts-quality-before-rewrite` 로 남아 있다(푸시하지 않음).
+
+`draft_E20261030_khu5_5articles.md` 는 `a7f5e78` 시점 초안이라 이후 수정(A02 bridge 축약,
 "에이부터 디까지")이 빠져 있다. 실제 대본은 `runs/r_20261030_manual5/p5/episode_normalized.json`.
 
 ### run
@@ -513,3 +534,30 @@ numpy 는 user site-packages 에 있어 `python -I` 로는 import 되지 않는�
 | `timeline.json` | 클립별 시작·길이·자/초·내부 쉼 |
 | `D3_script.json` | D3 의 턴별 텍스트 |
 | `experiments/` | 변형 생성 스크립트 |
+
+---
+
+## 13. 레포에 넣지 않는 자료
+
+공개 레포라 다음은 커밋하지 않는다. 전부 `.gitignore` 에 있다.
+
+| 경로 | 무엇 | 왜 | 어디에 있나 |
+|---|---|---|---|
+| `refs/` | 참조 음성 wav 2개 | 실존 방송사 앵커·기자 목소리 (§2 출처) | 로컬 `ai/refs/`, 백업 `ax-podcast-clone/private_assets/refs/`, aurora `/data/jwook2480/ai/refs/` |
+| `sources/`, `manifest.json` | 대학주보 기사 원문 5건, 그 입력 정의 | 외부 기사 원문 | 로컬 `ai/`, 백업 `private_assets/`, 원본 `Downloads/episode_sources.zip` |
+| `ab_results/` | A/B·변형 음성, 클립 | 위 목소리로 만든 결과물 | 로컬만 |
+
+새로 clone 하면:
+- `refs/` 를 넣기 전까지 `test_voices_root_is_separate_from_the_manifest_root` 가 **실패한다.**
+  설정한 음성이 실제로 있는지 검사하는 테스트라 의도된 동작이다 (핸드오프 §1)
+- wav 는 레포 밖 경로로 받는다. 받은 뒤 §2-1 표의 길이·노이즈 플로어와 맞는지 확인한다
+
+이력: 처음에는 커밋해서 `feat/tts-quality` 로 푸시했다. 공개 전 판단으로 브랜치 이력을 다시 써서
+뺐다 — `git filter-branch --prune-empty --index-filter 'git rm -r --cached --ignore-unmatch refs sources manifest.json'`,
+범위 `feat/tts-quality ^origin/main`. 원격에는 강제 푸시로 반영한다.
+
+### 아직 레포에 남아 있는 관련 자료 (이번에 손대지 않음, 판단 필요)
+
+- `legacy/tts/anchor_sample.mp3`, `legacy/tts/reporter2_sample.mp3` — 기존 참조 샘플. **main 에 이미 있다.** 출처 확인 필요
+- `default.yaml`·`gemini_only.yaml` 의 `ref_texts`, `docs/tts-handoff.md` §2 — 참조 음성의 전사와 출처(유튜브 ID, 방송사·인물명)
+- `draft_E20261030_khu5_5articles.md` 와 `tools/build_manual_episode.py` 의 일부 문자열 — 기사에서 나온 대본·인용
