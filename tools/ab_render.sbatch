@@ -1,11 +1,12 @@
 #!/usr/bin/bash
 # 핸드오프 §6-A A/B — 런 A(기준점) / 런 B(ICL) 를 같은 입력으로 돌린다.
 #
-#   sbatch tools/ab_render.sbatch true  r_ab_A_xvec   # A: 음색만. 기준점
-#   sbatch tools/ab_render.sbatch false r_ab_B_icl    # B: ICL
+#   sbatch tools/ab_render.sbatch true  r_ab_A_xvec <SRC_RUN>   # A: 음색만. 기준점
+#   sbatch tools/ab_render.sbatch false r_ab_B_icl  <SRC_RUN>   # B: ICL
 #
-# 입력은 양쪽 모두 같은 episode_normalized.json 이다. 대본이 바이트 단위로 같아야
-# 음성 설정만 남는다 — 다르면 비교가 아니라 두 개의 서로 다른 실행일 뿐이다.
+# SRC_RUN 은 대본을 가져올 파이프라인 run id 다. 양쪽에 **같은 값**을 줘야 한다 —
+# 그 run 의 p5/episode_normalized.json 이 동결된 입력이고, 대본이 바이트 단위로
+# 같아야 음성 설정만 남는다. 다르면 비교가 아니라 두 개의 서로 다른 실행일 뿐이다.
 
 #SBATCH -J ax-tts-ab
 #SBATCH --gres=gpu:1
@@ -14,29 +15,46 @@
 #SBATCH --mem-per-gpu=32G
 #SBATCH -t 0-04:00
 #SBATCH -o logs/slurm-%A.out
-# TODO: show-assoc / show-qos 결과를 보고 채울 것. 소속·지도교수 유무로 갈린다.
-#SBATCH -p TODO_PARTITION
-#SBATCH -w TODO_NODE
+# show-assoc: account=ugrad, qos=qos_jwook2480_2026_2 (동시 8잡 · GPU 8 · MaxWall 6일)
+# aurora 의 ugrad 파티션은 debug_ugrad(4시간 상한) / batch_ugrad(무제한) 둘이고
+# 노드는 양쪽 다 aurora-g[1-8] 이다. sbatch 는 batch_ 쪽을 쓴다.
+# 노드(-w)는 지정하지 않는다 — 비워두면 Slurm 이 파티션 안에서 빈 노드를 고른다.
+# 특정 노드가 필요하면 제출할 때 덧붙인다: sbatch -w aurora-g3 tools/ab_render.sbatch …
+#SBATCH -p batch_ugrad
 
 set -euo pipefail
 
 XVEC="${1:?x_vector_only_mode 를 true/false 로 주세요}"
 RUNID="${2:?출력 run id 를 주세요}"
+# 대본을 가져올 run. A/B 양쪽에 같은 값을 줘야 비교가 성립한다.
+SRC_RUN="${3:?대본을 가져올 파이프라인 run id 를 주세요}"
 
 # ── 경로 ───────────────────────────────────────────────────────────────────
 # 코드·환경은 NAS(/data) 에 둔다. /home 은 설정 파일만이다 (튜토리얼 5-1).
 USER_ROOT="/data/${USER}"
-REPO="${AX_REPO:-${USER_ROOT}/ax-podcast-automation/ai}"   # TODO: 실제 경로 확인
-CONDA_ROOT="${USER_ROOT}/anaconda3"
-ENV_NAME="${AX_ENV:-axtts}"
-NORMALIZED="${AX_NORMALIZED:-${USER_ROOT}/runs/r_20261003T0011_22c2/p5/episode_normalized.json}"
+REPO="${AX_REPO:-${USER_ROOT}/ai}"
+CONDA_ROOT="${USER_ROOT}/miniconda3"
+ENV_NAME="${AX_ENV:-ax}"
+
+# 모델 캐시는 NAS 안에 둔다. 설정하지 않으면 ~/.cache 로 가는데 /home 은
+# 코드·데이터 저장 금지 구역이고 용량도 작다 (튜토리얼 5-1).
+export HF_HOME="${AX_HF_HOME:-${USER_ROOT}/hf}"
+NORMALIZED="${AX_NORMALIZED:-${REPO}/runs/${SRC_RUN}/p5/episode_normalized.json}"
+
+# 입력이 없으면 여기서 멈춘다. 없는 채로 들어가면 GPU 를 잡아놓고 죽는다.
+if [[ ! -f "${NORMALIZED}" ]]; then
+    echo "입력이 없습니다: ${NORMALIZED}" >&2
+    exit 2
+fi
 
 echo "=============================================================="
 echo "job        : ${SLURM_JOB_ID:-?}  node: $(hostname)"
 echo "run_id     : ${RUNID}"
 echo "x_vector   : ${XVEC}"
 echo "repo       : ${REPO}"
+echo "대본 run   : ${SRC_RUN}"
 echo "입력       : ${NORMALIZED}"
+echo "입력 md5   : $(md5sum "${NORMALIZED}" | cut -d' ' -f1)   # A/B 가 같아야 한다"
 echo "시작       : $(date -Is)"
 echo "=============================================================="
 
@@ -63,6 +81,13 @@ cd "${REPO}"
 if ! python -c "import qwen_tts" 2>/dev/null; then
     echo "--- qwen-tts 가 없어 설치한다 (GPU 노드에서) ---"
     pip install -e '.[tts]'
+fi
+# 음량 정규화용. 없으면 render 가 RMS 폴백으로 조용히 넘어가서 -19 LUFS 기준이
+# 적용되지 않는다. A/B 양쪽에 똑같이 빠지므로 비교 자체는 성립하지만,
+# "기준값을 지켰다" 고 말할 수 없게 된다.
+if ! python -c "import pyloudnorm" 2>/dev/null; then
+    echo "--- pyloudnorm 설치 ---"
+    pip install 'pyloudnorm>=0.1.1'
 fi
 
 # ── §6-D — 샘플링 파라미터 확인 ────────────────────────────────────────────
