@@ -44,6 +44,7 @@ from ..contracts import (
 )
 from ..providers import LLMProvider, LLMRequest
 from ..text import checks
+from ..text.autofix import autofix
 from ..text.dates import find_forbidden_relative
 from ..text.jsonish import parse_object
 
@@ -179,7 +180,7 @@ INSTRUCTIONS = {
     "CHARSET_HANJA": "한자를 한글로 바꾸십시오. TTS가 읽지 못합니다.",
     "QUOTE_STYLE": "큰따옴표를 작은따옴표로 바꾸십시오.",
     "FORBIDDEN_RELATIVE_DATE": (
-        "`어제`·`이날`·`현재` 같은 상대 표현을 쓰지 말고 카드의 날짜를 그대로 쓰십시오."
+        "`어제`·`전날`·`현재 N일` 같은 상대 표현을 쓰지 말고 카드의 날짜를 그대로 쓰십시오."
     ),
     "QUOTE_NOT_COPIED": "인용문을 카드의 글자 그대로 복사하십시오. 조사·어미를 다듬지 마십시오.",
     "UNATTRIBUTED_OPINION": "의견을 쓸 때는 카드의 발화자를 붙이십시오.",
@@ -384,6 +385,33 @@ def build_segment(
         turns=turns,
     )
     return segment, phantom
+
+
+def apply_autofix(segment: Segment) -> tuple[Segment, list[checks.Finding]]:
+    """고치는 방법이 하나뿐인 것은 코드가 고친다 — 따옴표, `이날 `.
+
+    검사·J1 **앞에서** 적용한다. J1은 고친 텍스트를 판정하므로 통과 사실이 그대로
+    유효하다. 적용 사실은 리포트 항목(soft)으로 남긴다 — 무엇을 고쳤는지는 보여야 한다.
+    """
+    findings: list[checks.Finding] = []
+
+    def fix(uid: str, text: str) -> str:
+        fixed, applied = autofix(text)
+        findings.extend(checks.Finding(code, uid, text[:60]) for code in applied)
+        return fixed
+
+    turns = []
+    for turn in segment.turns:
+        update: dict = {"text": fix(turn.turn_uid, turn.text)}
+        if turn.parts:
+            parts = {}
+            for name in ("headline", "question"):
+                part = getattr(turn.parts, name)
+                if part is not None:
+                    parts[name] = part.model_copy(update={"text": fix(turn.turn_uid, part.text)})
+            update["parts"] = turn.parts.model_copy(update=parts)
+        turns.append(turn.model_copy(update=update))
+    return segment.model_copy(update={"turns": turns}), findings
 
 
 # ── 검사 ──────────────────────────────────────────────────────────────
@@ -711,7 +739,9 @@ def draft(
     segment, phantom = build_segment(
         parse_object(response.text), facts, outline, order=order, is_lead=is_lead
     )
+    segment, fixes = apply_autofix(segment)
     report = verify(segment, facts, outline, phantom=phantom)
+    report.findings.extend(fixes)
     report.model = response.model
     report.prompt_digest = prompts.digest(prompt_name)
     return segment, report
@@ -760,7 +790,9 @@ def rewrite(
         order=segment.order,
         is_lead=segment.turns[0].role == "LEAD_Q" if segment.turns else False,
     )
+    new_segment, fixes = apply_autofix(new_segment)
     report = verify(new_segment, facts, outline, phantom=phantom, attempt=attempt)
+    report.findings.extend(fixes)
     report.model = response.model
     report.prompt_digest = prompts.digest(prompt_name)
     return new_segment, report

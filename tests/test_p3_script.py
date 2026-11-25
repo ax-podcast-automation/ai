@@ -217,20 +217,40 @@ def test_hanja_is_hard():
     assert "CHARSET_HANJA" in {f.code for f in report.hard}
 
 
-def test_double_quote_is_hard():
-    """작은따옴표로 통일한다. 큰따옴표는 QUOTE_ALTERED 대조를 흐린다."""
+def test_double_quote_is_fixed_not_rewritten():
+    """작은따옴표로 통일한다. 답이 하나뿐이라 재작성이 아니라 코드가 고친다 (§3-4)."""
     data = payload()
     data["pairs"][0]["answer"]["text"] = '그는 "투자가 필요하다"고 말했습니다.'
-    _, report, _ = run(data)
-    assert "QUOTE_STYLE" in {f.code for f in report.hard}
+    segment, report, _ = run(data)
+    assert "QUOTE_STYLE" not in {f.code for f in report.hard}
+    assert "AUTOFIX_QUOTE_STYLE" in {f.code for f in report.soft}
+    assert segment.turns[1].text == "그는 '투자가 필요하다'고 말했습니다."
 
 
 def test_forbidden_relative_date_is_hard():
     """레퍼런스 A-1. 기사 작성일 기준 표현이 방송일로 넘어오면 청취자가 다른 날로 듣는다."""
     data = payload()
-    data["pairs"][0]["answer"]["text"] = "현재 내국세의 20.7%를 배분하고 있습니다. " + LONG_ANSWER
+    data["pairs"][0]["answer"]["text"] = "전날 내국세의 20.7%를 배분했습니다. " + LONG_ANSWER
     _, report, _ = run(data)
     assert "FORBIDDEN_RELATIVE_DATE" in {f.code for f in report.hard}
+
+
+def test_inal_is_fixed_before_the_checks():
+    """`이날 ` 은 지워도 사실이 늘지 않는다. 실측 A02 1차 시도가 이것 하나로 재작성에 갔다."""
+    data = payload()
+    data["pairs"][1]["followup"]["text"] = "그렇다면 이날 행사는 어떤 순서로 진행됐습니까?"
+    segment, report, _ = run(data)
+    assert "FORBIDDEN_RELATIVE_DATE" not in {f.code for f in report.hard}
+    assert "AUTOFIX_INAL" in {f.code for f in report.soft}
+    assert "그렇다면 행사는 어떤 순서로 진행됐습니까?" in [t.text for t in segment.turns]
+
+
+def test_hyeonjae_alone_does_not_trigger_a_rewrite():
+    """맨 `현재` 는 날짜 기준점이 아닌 용법이 대부분이다 (D5). 실측 A04 1차 시도."""
+    data = payload()
+    data["pairs"][0]["answer"]["text"] = "현재 내국세의 20.7%를 배분하고 있습니다. " + LONG_ANSWER
+    _, report, _ = run(data)
+    assert "FORBIDDEN_RELATIVE_DATE" not in {f.code for f in report.hard}
 
 
 def test_answer_leak_is_hard():

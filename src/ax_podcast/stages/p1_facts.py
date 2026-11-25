@@ -44,6 +44,7 @@ from ..contracts import Article, FactCard, FactSet
 from ..providers import LLMProvider, LLMRequest
 from ..salience import SalienceReport, SalienceScorer, apply_salience
 from ..text import names
+from ..text.autofix import QUOTE_STYLE, normalize_quote_style  # noqa: F401
 from ..text.jsonish import parse_object
 
 #: 카드와 원문을 대조할 때 쓰는 숫자 토큰. `20.7` `3,247` `85` `2026`
@@ -314,14 +315,7 @@ def _clean_speaker(raw: object) -> str | None:
 #: 방송 표기는 작은따옴표로 통일한다 (R-FACT-03). 카드 text 가 기사의 큰따옴표를
 #: 그대로 들고 오면 하류의 결정론 검사가 카드 때문에 걸린다 — 공급자가 금지된 것을
 #: 공급하는 셈이다. 여기서 한 번 치우면 그 계열이 전부 사라진다.
-QUOTE_STYLE = {"“": "'", "”": "'", "‘": "'", "’": "'", '"': "'"}
-
-
-def normalize_quote_style(text: str) -> str:
-    """카드 본문의 따옴표를 작은따옴표로. 글자는 건드리지 않는다."""
-    for source, target in QUOTE_STYLE.items():
-        text = text.replace(source, target)
-    return text
+#: 표는 `text/autofix.py` 에 하나만 둔다 — P3 대본 자동 수정과 같은 기준이어야 한다.
 
 
 def _clean_quote(raw: object) -> str | None:

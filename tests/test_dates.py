@@ -59,8 +59,8 @@ def test_broadcast_date_format():
     assert format_broadcast_date(BROADCAST) == "2026년 9월 29일 화요일"
 
 
-def test_forbidden_relative_detected():
-    """레퍼런스 EP04의 '현재 26일' 유형을 잡는다."""
+def test_hyeonjae_with_a_day_is_still_forbidden():
+    """레퍼런스 EP04의 '현재 26일' 유형을 잡는다. 맨 `현재` 를 풀어도 이것은 남는다."""
     assert find_forbidden_relative("현재 26일 뉴욕시장에서는")
     assert find_forbidden_relative("앵커는 전날 5.22%까지 올랐다고 했다")
     assert find_forbidden_relative("3일 전에 발표됐습니다")
@@ -69,3 +69,9 @@ def test_forbidden_relative_detected():
 def test_forbidden_relative_allowed_inside_quote():
     """직접 인용 안에서는 허용한다 — 발언자가 그렇게 말한 것이므로."""
     assert not find_forbidden_relative("그는 '어제 회의에서 결정했다'고 밝혔습니다")
+
+
+def test_bare_hyeonjae_is_allowed():
+    """맨 `현재` 는 날짜 기준점이 아니다 (D5). 실기사 종말시계의 두 용례."""
+    assert not find_forbidden_relative("지구 종말 시계는 현재 자정 85초 전을 가리키고 있다")
+    assert not find_forbidden_relative("현재 상황을 엄중하게 보고 있다")

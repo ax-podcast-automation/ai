@@ -130,14 +130,16 @@ def test_press_release_carries_publisher_relative_date():
 
 
 def test_field_report_uses_forbidden_relative_expressions():
-    """취재 기사에 `이날`, `현재` 가 나온다.
+    """취재 기사에 `이날` 이 나온다.
 
     기사 독자에게는 명확하지만 청취자는 어느 날인지 모른다.
     P1이 절대 날짜로 정규화해야 하고, 코드가 본문 통과를 막는다.
+
+    같은 기사의 `현재` ("현재 자정 85초 전", "현재 상황을")는 날짜가 아니라 걸리지 않는다 (D5).
     """
     hits = find_forbidden_relative(body_of("vou_03_종말시계"))
     assert "이날" in hits
-    assert "현재" in hits
+    assert "현재" not in hits
 
 
 @pytest.mark.parametrize("stem", PRESS_RELEASE)
