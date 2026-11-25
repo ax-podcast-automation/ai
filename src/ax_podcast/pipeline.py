@@ -245,6 +245,7 @@ def run_article(
             providers.for_stage("p2b"),
             title=article.title,
             subheadings=getattr(run.ingest_report, "subheadings", None) or [],
+            lead=run.selection_report.lead,
         )
         run.outline = outline
         store.write_json(outline, "p2", "outline", f"{article.article_ref}.json")

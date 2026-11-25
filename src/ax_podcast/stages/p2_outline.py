@@ -68,6 +68,8 @@ class SelectionReport:
     #: salience 가 없어 원문 순서로 점수를 매긴 경우.
     salience_fallback: bool = False
     speakers: list[str] = field(default_factory=list)
+    #: 기사 첫 문장(리드)에서 나온 카드. 점수와 무관하게 고르고, 첫 문단에 둔다.
+    lead: list[str] = field(default_factory=list)
 
     @property
     def compression(self) -> float:
@@ -105,6 +107,14 @@ def card_scores(facts: FactSet, article: Article) -> tuple[dict[str, float], boo
         scores[card.fact_id] = round(1.0 - (first - 1) / total, 4)
 
     return scores, not has_salience
+
+
+def lead_fact_ids(facts: FactSet, article: Article) -> list[str]:
+    """기사 첫 문장(리드)에서 나온 카드. 첫 문장이 카드가 되지 않았으면 비어 있다."""
+    if not article.units:
+        return []
+    first = min(article.units, key=lambda u: u.order).unit_id
+    return [c.fact_id for c in facts.cards if first in c.source_unit_ids]
 
 
 def normalize_for_similarity(text: str) -> str:
@@ -189,6 +199,13 @@ def select(
         list(facts.cards), scores, len(facts.cards), lam=config.mmr_lambda, similarity=similarity
     )
 
+    # 리드는 점수와 무관하게 먼저 고른다. 뉴스는 두괄식이라 첫 문장이 소식 그 자체다 —
+    # 실측(그로우쿠, 2026-11-26): salience 상위 6장에 "내년 1학기부터 도입" 리드가 빠졌다.
+    report.lead = lead_fact_ids(facts, article)
+    ranked = [c for c in ranked if c.fact_id in report.lead] + [
+        c for c in ranked if c.fact_id not in report.lead
+    ]
+
     # 화자 상한. 5분 꼭지에 12명 풀네임 소개는 불가능하다.
     picked: list[FactCard] = []
     speakers: list[str] = []
@@ -248,6 +265,8 @@ class OutlineReport:
     reassigned: list[str] = field(default_factory=list)
     #: 문단 수가 예산과 달라 맞춘 경우. (모델이 낸 수, 맞춘 수)
     paragraph_count_fixed: tuple[int, int] | None = None
+    #: 모델이 첫 문단이 아닌 곳에 둬서 코드가 첫 문단으로 옮긴 리드 카드.
+    lead_moved: list[str] = field(default_factory=list)
     topic_label_origin: str = "llm_shortened"
     model: str | None = None
     prompt_digest: str | None = None
@@ -325,6 +344,7 @@ def outline(
     *,
     title: str = "",
     subheadings: list[str] | None = None,
+    lead: list[str] | None = None,
     prompt_name: str = "p2_outline",
 ) -> tuple[dict, OutlineReport]:
     """P2b — 카드를 문단에 배치한다. 첫 문단이 리드다.
@@ -355,6 +375,7 @@ def outline(
 
     payload = parse_object(response.text)
     plan = _repair(payload, facts, paragraphs, report)
+    _lead_first(plan, lead or [], report)
     plan["topic_label"], report.topic_label_origin = verify_topic_label(
         str(payload.get("topic_label", "")), title
     )
@@ -362,6 +383,24 @@ def outline(
     report.model = response.model
     report.prompt_digest = prompts.digest(prompt_name)
     return plan, report
+
+
+def _lead_first(plan: dict, lead: list[str], report: OutlineReport) -> None:
+    """리드 카드를 첫 문단 맨 앞으로 옮긴다. 모델이 다른 문단에 두었으면 고친 것을 남긴다."""
+    items = plan["paragraphs"]
+    present = [fid for fid in lead if any(fid in i["fact_ids"] for i in items)]
+    if not items or not present:
+        return
+    moved = [fid for fid in present if fid not in items[0]["fact_ids"]]
+    for item in items:
+        item["fact_ids"] = [f for f in item["fact_ids"] if f not in present]
+    items[0]["fact_ids"] = present + items[0]["fact_ids"]
+    report.lead_moved = moved
+    # 리드를 빼서 빈 문단이 생기면 뺀다.
+    plan["paragraphs"] = [i for i in items if i["fact_ids"]]
+    for n, item in enumerate(plan["paragraphs"], start=1):
+        item["paragraph_id"] = f"{plan['article_ref']}.P{n:02d}"
+    plan["paragraph_count"] = len(plan["paragraphs"])
 
 
 def fallback_outline(facts: FactSet, paragraphs: int, *, title: str = "") -> dict:

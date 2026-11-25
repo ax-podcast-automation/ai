@@ -479,3 +479,32 @@ def test_coverage_summary_reads_cleanly():
     report = coverage(three_cards(), segment_declaring(["A01.F01"]))
     assert "recall 33%" in report.summary()
     assert "누락 2장" in report.summary()
+
+
+# ── 리드는 점수와 무관하게 (실측: 그로우쿠 2026-11-26) ────────────────
+
+
+def test_lead_card_is_selected_even_when_salience_ranks_it_low():
+    """salience 상위 6장에 "내년 1학기부터 도입" 리드가 빠졌다. 두괄식 뉴스의 첫 문장은 소식 그 자체다."""
+    article, _ = article_of("vou_01_교육교부금")
+    units = [
+        u.model_copy(update={"salience": 0.0 if u.order == 1 else 1.0 - u.order / 100})
+        for u in article.units
+    ]
+    article = article.model_copy(update={"units": units})
+    picked, report = select(cards_from(article), article, paragraphs=1)
+    assert report.lead == ["A01.F01"]
+    assert "A01.F01" in [c.fact_id for c in picked.cards]
+
+
+def test_lead_card_is_moved_to_the_first_paragraph():
+    article, _ = article_of("vou_01_교육교부금")
+    picked, _ = select(cards_from(article), article, paragraphs=2)
+    ids = [c.fact_id for c in picked.cards]
+    payload = {"paragraphs": [{"fact_ids": ids[1:3]}, {"fact_ids": [ids[0], *ids[3:]]}]}
+    provider = FakeProvider(response=json.dumps(payload, ensure_ascii=False))
+    plan, report = outline(picked, 2, provider, title=article.title, lead=["A01.F01"])
+    assert plan["paragraphs"][0]["fact_ids"][0] == "A01.F01"
+    assert "A01.F01" not in plan["paragraphs"][1]["fact_ids"]
+    assert report.lead_moved == ["A01.F01"]
+    assert sorted(placed_ids(plan)) == sorted(ids)
