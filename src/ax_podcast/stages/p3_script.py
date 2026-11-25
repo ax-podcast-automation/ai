@@ -220,7 +220,9 @@ def build_segment(
 ) -> tuple[Segment, list[str], list[str]]:
     """모델 응답을 Segment로. 계획의 문단 id 순서를 따른다.
 
-    응답에 없는 문단은 빈 문단(EMPTY_TEXT 로 걸린다), 계획에 없는 id 는 따로 모은다.
+    리드(첫 문단)가 없거나 비면 빈 문단으로 둔다 — EMPTY_TEXT 로 걸린다. 리드가 아닌
+    문단이 없거나 비면 **덜어낸다**: 프롬프트가 맥락 없이 떠 있는 카드는 빼라고 한다
+    (`PARAGRAPH_OMITTED`, 리포트). 계획에 없는 id 는 따로 모은다.
 
     Returns:
         (꼭지, 없는 카드 id, 계획에 없는 문단 id)
@@ -231,8 +233,10 @@ def build_segment(
     given = paragraphs_by_id(payload)
 
     turns = []
-    for pid in planned:
+    for index, pid in enumerate(planned):
         raw = given.get(pid, {})
+        if index > 0 and not _text_of(raw):
+            continue  # 덜어낸 문단 — verify 가 PARAGRAPH_OMITTED 로 남긴다
         turns.append(
             Turn(
                 turn_uid=pid,
@@ -368,12 +372,15 @@ def fix_paragraphs(
 
     known = {c.fact_id for c in facts.cards}
     phantom: list[str] = []
+    lead = segment.paragraphs[0].turn_uid if segment.paragraphs else None
     turns = []
     for turn in segment.turns:
         raw = given.get(turn.turn_uid)
         if turn.turn_uid not in flagged or raw is None:
             turns.append(turn)
             continue
+        if turn.turn_uid != lead and not _text_of(raw):
+            continue  # "빼는 것이 첫 번째 방법" — 리드가 아니면 문단째 덜어낸다
         turns.append(
             turn.model_copy(
                 update={
@@ -483,7 +490,8 @@ def verify(
     report.findings.extend(checks.check_name_introduction(named))
 
     if planned is not None and len(paragraphs) != planned:
-        add(checks.Finding("PARAGRAPH_COUNT", first, f"{len(paragraphs)}문단 (계획 {planned}문단)"))
+        code = "PARAGRAPH_OMITTED" if len(paragraphs) < planned else "PARAGRAPH_COUNT"
+        add(checks.Finding(code, first, f"{len(paragraphs)}문단 (계획 {planned}문단)"))
     return report
 
 

@@ -188,8 +188,11 @@ def test_length_is_report_not_gate():
 
 
 def test_paragraph_count_is_report_not_gate():
+    """덜어낸 문단(계획보다 적음)도, 넘친 문단도 리포트다."""
     report = verify(segment_of((LEAD, ["A01.F01"])), facts_of(), planned=2)
     assert report.passed()
+    assert "PARAGRAPH_OMITTED" in {f.code for f in report.soft}
+    report = verify(segment_of((LEAD, ["A01.F01"]), (LEAD, ["A01.F02"])), facts_of(), planned=1)
     assert "PARAGRAPH_COUNT" in {f.code for f in report.soft}
 
 
@@ -298,10 +301,19 @@ def test_paragraphs_are_matched_by_id_not_position():
     assert forward == backward
 
 
-def test_missing_paragraph_is_empty_text():
+def test_missing_non_lead_paragraph_is_omitted_not_failed():
+    """맥락 없이 떠 있는 카드는 빼라고 한다 (듣는 흐름). 리드가 아니면 문단째 덜어낸다."""
     segment, report, _ = run(response_of(("A01.P01", LEAD, ["A01.F01"])))
-    assert segment.turns[1].text == ""
-    assert ("EMPTY_TEXT", "A01.P02") in {(f.code, f.turn_uid) for f in report.hard}
+    assert [t.turn_uid for t in segment.turns] == ["A01.P01"]
+    assert report.passed(), report.summary()
+    assert "PARAGRAPH_OMITTED" in {f.code for f in report.soft}
+
+
+def test_missing_lead_is_empty_text():
+    """리드 없는 꼭지는 없다 — 사다리로 간다."""
+    segment, report, _ = run(response_of(("A01.P02", SECOND, ["A01.F03"])))
+    assert segment.turns[0].text == ""
+    assert ("EMPTY_TEXT", "A01.P01") in {(f.code, f.turn_uid) for f in report.hard}
 
 
 def test_unknown_paragraph_id_is_phantom():
@@ -466,3 +478,11 @@ def test_cards_shown_to_p3_carry_no_iso_dates():
     facts = facts_of()
     facts.cards[0] = facts.cards[0].model_copy(update={"absolute_dates": [date(2026, 11, 4)]})
     assert "2026-11-04" not in render_cards(facts)
+
+
+def test_fix_that_empties_a_non_lead_paragraph_drops_it():
+    """"빼는 것이 첫 번째 방법" — 지적된 문단을 비워 돌려주면 리드가 아닌 한 문단째 뺀다."""
+    seg = three_paragraphs()
+    fixed, report, _ = fix(seg, response_of(("A01.P02", "", [])))
+    assert [t.turn_uid for t in fixed.turns] == ["A01.P01", "A01.P03"]
+    assert report.passed(), report.summary()
