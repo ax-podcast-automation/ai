@@ -103,3 +103,72 @@ def find_forbidden_relative(text: str) -> list[str]:
     """본문에서 금지 상대 표현을 찾는다. 직접 인용 부분은 제외한다."""
     stripped = re.sub(r"'[^']*'", "", text)
     return FORBIDDEN_RELATIVE.findall(stripped)
+
+
+# ── 원문 발췌(L3)의 상대 날짜 ─────────────────────────────────────────
+
+#: 기사 작성일 기준 상대 표현. 원문을 그대로 옮기는 L3 에서만 쓴다 — P3 원고는 카드의
+#: 절대 날짜를 보고 쓰므로 이런 표현이 생길 자리가 없다.
+_DAY_PAST = re.compile(r"(?<![가-힣])지난\s*([0-9]{1,2})일")
+_DAY_NEXT = re.compile(r"(?<![가-힣])오는\s*([0-9]{1,2})일")
+_DAY_PREV_MONTH = re.compile(r"(?<![가-힣])지난달\s*([0-9]{1,2})일")
+_YEAR_WORDS = re.compile(r"올해|지난해|작년|내년")
+_MONTH_WORDS = re.compile(r"이번\s*달|이달|지난달|다음\s*달")
+_WEEK_WORDS = re.compile(r"이번\s*주|지난주|다음\s*주")
+_DAY_WORDS = re.compile(r"오늘(?!날)|내일|모레")
+
+
+def _shift_month(d: date, months: int) -> tuple[int, int]:
+    index = d.year * 12 + (d.month - 1) + months
+    return index // 12, index % 12 + 1
+
+
+def _safe_date(year: int, month: int, day: int) -> date | None:
+    try:
+        return date(year, month, day)
+    except ValueError:
+        return None
+
+
+def stale_relative(text: str, published: date | None, broadcast: date) -> bool:
+    """기사일 기준 상대 표현이 방송일 기준으로 다른 날을 가리키게 되는가.
+
+    원문 발췌(L3)는 고쳐 쓰지 않는다 (설계안 §6). 그래서 틀려지는 문장은 **뺀다.**
+    기사 10월 8일·방송 11월 2일이면 "지난 8일"은 11월 8일로 들린다.
+
+    직접 인용 안은 보지 않는다 — `find_forbidden_relative` 와 같은 기준이다.
+    발행일을 모르면(방송일로 가정한 경우) 틀려질 근거가 없으므로 False.
+    """
+    if published is None or published == broadcast:
+        return False
+    outside = re.sub(r"'[^']*'", "", text)
+
+    for m in _DAY_PREV_MONTH.finditer(outside):
+        y, mo = _shift_month(published, -1)
+        target = _safe_date(y, mo, int(m.group(1)))
+        if target is None or relativize(target, broadcast) != f"지난달 {target.day}일":
+            return True
+    for m in _DAY_PAST.finditer(outside):
+        day = int(m.group(1))
+        y, mo = (published.year, published.month) if day < published.day else _shift_month(published, -1)
+        target = _safe_date(y, mo, day)
+        if target is None or relativize(target, broadcast) != f"지난 {day}일":
+            return True
+    for m in _DAY_NEXT.finditer(outside):
+        day = int(m.group(1))
+        y, mo = (published.year, published.month) if day > published.day else _shift_month(published, 1)
+        target = _safe_date(y, mo, day)
+        if target is None or relativize(target, broadcast) != f"오는 {day}일":
+            return True
+
+    if _YEAR_WORDS.search(outside) and published.year != broadcast.year:
+        return True
+    rest = _DAY_PREV_MONTH.sub("", outside)
+    if _MONTH_WORDS.search(rest) and (published.year, published.month) != (
+        broadcast.year,
+        broadcast.month,
+    ):
+        return True
+    if _WEEK_WORDS.search(outside) and published.isocalendar()[:2] != broadcast.isocalendar()[:2]:
+        return True
+    return bool(_DAY_WORDS.search(outside))

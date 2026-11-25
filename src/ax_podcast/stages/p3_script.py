@@ -288,6 +288,110 @@ def draft(
     return segment, report
 
 
+# ── 문단 재작성 (L1) ──────────────────────────────────────────────────
+
+
+def render_fix_blocks(segment: Segment, outline: dict, violations: list[Violation]) -> str:
+    """고칠 문단 + 그 문단의 카드 + 지적, 그리고 앞뒤 문단(읽기 전용).
+
+    앞뒤 문단을 주는 이유는 같은 말을 반복하지 않게 하려는 것뿐이다. 그 문단들은
+    출력해도 코드가 버린다 (`fix_paragraphs`).
+    """
+    planned = {item["paragraph_id"]: item["fact_ids"] for item in outline["paragraphs"]}
+    flagged = {v.turn_uid for v in violations}
+    paragraphs = segment.paragraphs
+    shown: set[int] = set()
+    for i, turn in enumerate(paragraphs):
+        if turn.turn_uid in flagged:
+            shown.update({i - 1, i, i + 1})
+
+    lines: list[str] = []
+    for i, turn in enumerate(paragraphs):
+        if i not in shown:
+            continue
+        uid = turn.turn_uid
+        if uid in flagged:
+            cards = ", ".join(planned.get(uid) or turn.fact_ids) or "(없음)"
+            lines.append(f"[고칠 문단 {uid}] 카드: {cards}")
+            lines.append(f"  현재: {turn.text}")
+            lines.append("  지적:")
+            for v in violations:
+                if v.turn_uid == uid:
+                    lines.append(f"    - {v.span}\n      → {v.instruction}")
+        else:
+            lines.append(f"[읽기만 할 문단 {uid}]")
+            lines.append(f"  {turn.text}")
+        lines.append("")
+    return "\n".join(lines).rstrip()
+
+
+def fix_paragraphs(
+    facts: FactSet,
+    outline: dict,
+    segment: Segment,
+    violations: list[Violation],
+    provider: LLMProvider,
+    *,
+    attempt: int = 2,
+    last: bool = False,
+    prompt_name: str = "p3_mono_fix",
+) -> tuple[Segment, ScriptReport]:
+    """L1 — 지적된 문단만 다시 쓴다. 나머지 문단은 **원래 Turn 객체 그대로** 둔다.
+
+    대담판은 꼭지 전체를 다시 생성하고 위치로 맞추다가 고친 문장을 버렸다
+    (설계안 §1 ②). 여기서는 지적된 id 의 응답만 받아들이고, 나머지는 코드가 되돌려
+    끼운다 — 이미 J1 을 통과한 문단은 `verified_by` 가 남아 다시 판정되지 않는다.
+    응답에 지적된 id 가 없으면 그 문단은 고쳐지지 않은 채로 남는다.
+    """
+    flagged = [p.turn_uid for p in segment.paragraphs if p.turn_uid in {v.turn_uid for v in violations}]
+    cards = render_cards(facts)
+    note = (
+        "이것이 마지막 시도입니다. 고치지 못할 내용은 **빼십시오.** 다시 걸리면 이 문장은 "
+        "원고에서 삭제됩니다."
+        if last
+        else ""
+    )
+    prompt = prompts.render(
+        prompt_name,
+        article_ref=facts.article_ref,
+        cards=cards,
+        blocks=render_fix_blocks(segment, outline, violations),
+        attempt_note=note,
+    )
+    response = provider.complete(
+        LLMRequest(prompt=prompt, cache_prefix=cards, json_mode=True, max_tokens=8192)
+    )
+    given = paragraphs_by_id(parse_object(response.text))
+
+    known = {c.fact_id for c in facts.cards}
+    phantom: list[str] = []
+    turns = []
+    for turn in segment.turns:
+        raw = given.get(turn.turn_uid)
+        if turn.turn_uid not in flagged or raw is None:
+            turns.append(turn)
+            continue
+        turns.append(
+            turn.model_copy(
+                update={
+                    "text": _text_of(raw),
+                    "fact_ids": _fact_ids(raw, known, phantom),
+                    "origin": "P3",
+                    "verified_by": None,
+                }
+            )
+        )
+    fixed = segment.model_copy(update={"turns": turns})
+    fixed, fixes = apply_autofix(fixed)
+    report = verify(
+        fixed, facts, phantom=phantom, planned=len(outline["paragraphs"]), attempt=attempt
+    )
+    report.findings.extend(fixes)
+    report.model = response.model
+    report.prompt_digest = prompts.digest(prompt_name)
+    return fixed, report
+
+
 # ── 자동 수정 ──────────────────────────────────────────────────────────
 
 

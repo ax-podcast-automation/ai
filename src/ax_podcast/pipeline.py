@@ -5,7 +5,18 @@
 
     P0 → P1 → P2 → P3 → [코드검증] → J1 → (폴백 사다리) → P4 → P5 → TTS
 
-낭독 전환 중이다 (docs/pipeline/monologue_impl_plan.md). 이 커밋에서는 J1(L0) 까지 돈다.
+폴백 사다리 (설계안 §3)
+-----------------------
+기사 N건 입력 → N건 출력. 검증 기준(J1)은 그대로 두고, 실패한 기사는 사실성이 코드로
+보장되는 쪽으로 물러난다.
+
+    L0  초안 → 코드 검사 → J1
+    L1  지적된 문단만 다시 쓴다 (최대 paragraph_fix 회)
+    L2  걸린 문장을 지운다 → 지운 문단만 J1 재판정
+    L3  원문 문장을 그대로 이어 붙인다 (stages/fallback.py)
+    드롭  L3 도 불가 — 쓸 수 있는 본문 문장이 없을 때만
+
+낭독 전환 중이다 (docs/pipeline/monologue_impl_plan.md). 이 커밋에서는 사다리까지 돈다.
 
 모든 단계 출력이 디스크에 남는다
 ------------------------------
@@ -24,17 +35,20 @@ from pathlib import Path
 from .config import Config
 from .contracts import (
     Article,
+    ArticleVerdict,
     EpisodeScript,
     FactSet,
     Manifest,
     RunMeta,
     Segment,
     StageVersions,
+    Violation,
 )
 from .judges import j1_factuality as j1
-from .providers import StageProviders
+from .providers import ProviderError, StageProviders
 from .run.store import ArtifactStore
 from .salience import SalienceScorer
+from .stages import fallback
 from .stages import p0_ingest as p0
 from .stages import p1_facts as p1
 from .stages import p2_outline as p2
@@ -61,6 +75,8 @@ class ArticleRun:
     segment: Segment | None = None
     attempts: int = 0
     dropped_reason: str | None = None
+    #: L0 에서 통과하지 못한 이유. L1~L3 로 간 꼭지만 있다.
+    fallback_reason: str | None = None
 
     ingest_report: object | None = None
     salience_report: object | None = None
@@ -86,10 +102,11 @@ class ArticleRun:
             return f"{self.article_ref} 대본 없음"
         cards = len(self.facts or [])
         picked = len(self.selected or [])
-        return (
+        line = (
             f"{self.article_ref} {self.segment.level} · 카드 {picked}/{cards}장 · "
             f"{self.attempts}차 시도 · {len(self.segment.paragraphs)}문단"
         )
+        return f"{line} — {self.fallback_reason}" if self.fallback_reason else line
 
 
 @dataclass
@@ -176,70 +193,236 @@ def run_article(
     paragraphs_ceiling: int,
     scorer: SalienceScorer | None = None,
 ) -> ArticleRun:
-    """P1 → P2 → P3 → 코드 검사 → J1. 꼭지 하나가 완성되거나 드롭된다."""
-    run = ArticleRun(article_ref=article.article_ref, article=article)
+    """기사 한 건 → 꼭지 한 건. 드롭은 L3(원문 발췌)까지 실패했을 때만이다.
 
-    # P1a — 점수를 매기기만 하고 문장을 버리지 않는다.
+        P1 → P2 → L0 초안·코드검사·J1 → L1 문단 재작성 → L2 문장 삭제 → L3 원문 발췌
+
+    LLM 경로(P1·P2b·P3·J1)가 어디서 실패하든 — 카드 0장, 호출 실패, 파싱 실패 —
+    곧바로 L3 로 간다 (계획 P6). L3 는 P0 문장만 쓴다.
+    """
+    run = ArticleRun(article_ref=article.article_ref, article=article)
+    paragraphs = min(budget.MAX_PARAGRAPHS, paragraphs_ceiling)
+
+    # P1a — 점수를 매기기만 하고 문장을 버리지 않는다. L3 발췌도 이 점수를 쓴다.
     article, run.salience_report = p1.score_salience(article, config.salience, scorer=scorer)
     run.article = article
     store.write_model(article, *store.articles(article.article_ref))
 
-    # P1b — 여기가 닫힌 세계를 만드는 자리다. Judge가 없으므로 리포트가 유일한 관측점이다.
-    facts, run.extraction_report = p1.extract(article, broadcast_date, providers.for_stage("p1"))
-    run.facts = facts
-    store.write_model(facts, *store.facts(article.article_ref))
-    if not facts.cards:
-        run.dropped_reason = "팩트카드가 없습니다"
-        return run
+    try:
+        # P1b — 여기가 닫힌 세계를 만드는 자리다.
+        facts, run.extraction_report = p1.extract(
+            article, broadcast_date, providers.for_stage("p1")
+        )
+        run.facts = facts
+        store.write_model(facts, *store.facts(article.article_ref))
+        if not facts.cards:
+            return _excerpt(
+                run, config, store, broadcast_date, order, paragraphs, reason="팩트카드가 없습니다"
+            )
 
-    # P2a — 압축이 기본 상황이다. 실기사 전부가 꼭지 예산보다 길다.
-    wanted = budget.paragraphs_for_facts(len(facts))
-    paragraphs = max(config.length.min_paragraphs, min(wanted, paragraphs_ceiling))
-    selected, run.selection_report = p2.select(facts, article, paragraphs, config.selection)
-    run.selected = selected
-    store.write_json(
-        {"selected": [c.fact_id for c in selected.cards], "paragraphs": paragraphs},
-        "p2",
-        "selection",
-        f"{article.article_ref}.json",
-    )
+        # P2a — 압축이 기본 상황이다. 실기사 전부가 꼭지 예산보다 길다.
+        wanted = budget.paragraphs_for_facts(len(facts))
+        paragraphs = max(config.length.min_paragraphs, min(wanted, paragraphs_ceiling))
+        selected, run.selection_report = p2.select(facts, article, paragraphs, config.selection)
+        run.selected = selected
+        store.write_json(
+            {"selected": [c.fact_id for c in selected.cards], "paragraphs": paragraphs},
+            "p2",
+            "selection",
+            f"{article.article_ref}.json",
+        )
 
-    # P2b
-    outline, run.outline_report = p2.outline(
-        selected,
-        paragraphs,
-        providers.for_stage("p2b"),
-        title=article.title,
-        subheadings=getattr(run.ingest_report, "subheadings", None) or [],
-    )
-    run.outline = outline
-    store.write_json(outline, "p2", "outline", f"{article.article_ref}.json")
+        # P2b
+        outline, run.outline_report = p2.outline(
+            selected,
+            paragraphs,
+            providers.for_stage("p2b"),
+            title=article.title,
+            subheadings=getattr(run.ingest_report, "subheadings", None) or [],
+        )
+        run.outline = outline
+        store.write_json(outline, "p2", "outline", f"{article.article_ref}.json")
 
-    # P3 → 코드 검사 → J1 (L0). 실패 처리는 4단계에서 폴백 사다리로 바뀐다.
-    ref = article.article_ref
-    run.attempts = 1
-    segment, script_report = p3.draft(selected, outline, providers.for_stage("p3"), order=order)
-    run.script_reports.append(script_report)
-    store.write_model(segment, *store.script_attempt(ref, 1))
-    store.write_json(_findings_json(script_report), *store.script_checks(ref, 1))
-    if not script_report.passed():
-        codes = ", ".join(sorted({f.code for f in script_report.hard}))
-        run.dropped_reason = f"코드 검사 ({codes})"
-        return run
+        if _ladder(run, selected, outline, config, providers, store, order=order):
+            _record_coverage(run, facts, store)
+            return run
+        reason = run.fallback_reason
+    except (ProviderError, ValueError) as error:
+        # 호출 실패·파싱 실패. 판정이 아니라 배관이 실패한 것이다 — 원문으로 물러난다.
+        reason = f"LLM 경로 실패: {type(error).__name__}: {str(error)[:120]}"
+    return _excerpt(run, config, store, broadcast_date, order, paragraphs, reason=reason)
 
+
+#: 폴백 사유에 쓰는 게이트 이름.
+_CODE_GATE = "코드 검사"
+_J1_GATE = "J1"
+
+
+@dataclass
+class _Gate:
+    passed: bool
+    segment: Segment
+    violations: list
+    #: L2 가 지울 자리. span 이 None 이면 문장으로 짚을 수 없는 위반이다.
+    spans: list[tuple[str, str | None]]
+    label: str = ""
+
+
+def _ladder(
+    run: ArticleRun,
+    selected: FactSet,
+    outline: dict,
+    config: Config,
+    providers: StageProviders,
+    store: ArtifactStore,
+    *,
+    order: int,
+) -> bool:
+    """L0 → L1 → L2. 통과하면 `run.segment` 를 채우고 True. 못 하면 사유를 남기고 False."""
+    ref = selected.article_ref
+    p3_provider = providers.for_stage("p3")
+    j1_provider = providers.for_stage("j1")
+
+    def gate(segment: Segment, script_report, attempt: int) -> _Gate:
+        """코드 검사 → J1. 코드가 결정론적으로 잡는 것에 심판 호출을 쓰지 않는다."""
+        run.attempts = attempt
+        run.script_reports.append(script_report)
+        store.write_model(segment, *store.script_attempt(ref, attempt))
+        store.write_json(_findings_json(script_report), *store.script_checks(ref, attempt))
+        if not script_report.passed():
+            hard = script_report.hard
+            return _Gate(
+                False,
+                segment,
+                script_report.violations(),
+                [(f.turn_uid, f.span) for f in hard],
+                f"{_CODE_GATE} ({', '.join(sorted({f.code for f in hard}))})",
+            )
+        verdict, j1_report = j1.judge_article(
+            selected, segment, j1_provider, gates=config.gates, retry=config.retry, attempt=attempt
+        )
+        run.j1_reports.append(j1_report)
+        store.write_model(verdict, *store.j1_attempt(ref, attempt))
+        segment = j1.mark_verified(segment, j1_report)
+        if j1_report.passed():
+            return _Gate(True, segment, [], [])
+        return _j1_failure(segment, verdict, j1_report)
+
+    # L0 — 초안
+    segment, script_report = p3.draft(selected, outline, p3_provider, order=order)
+    result = gate(segment, script_report, 1)
+    if result.passed:
+        return _accept(run, result.segment, "L0", store)
+
+    # L1 — 지적된 문단만. 같은 자리가 같은 이유로 또 걸리면 다시 써도 안 풀린다.
+    limit = max(0, config.retry.paragraph_fix)
+    previous = set(result.spans)
+    for k in range(1, limit + 1):
+        segment, script_report = p3.fix_paragraphs(
+            selected,
+            outline,
+            result.segment,
+            result.violations,
+            p3_provider,
+            attempt=k + 1,
+            last=k == limit,
+        )
+        result = gate(segment, script_report, k + 1)
+        if result.passed:
+            return _accept(run, result.segment, "L1", store)
+        signature = set(result.spans)
+        if signature == previous:
+            break
+        previous = signature
+
+    # L2 — 걸린 문장을 지운다. 지운 문단은 J1 이 다시 본다 (계획 P3).
+    cut = fallback.cut(result.segment, result.spans)
+    if cut is None:
+        run.fallback_reason = f"{result.label} → L2 불가"
+        return False
+    attempt = run.attempts + 1
+    check = p3.verify(cut, selected, attempt=attempt)
+    if not check.passed():
+        run.fallback_reason = f"{result.label} → L2 뒤에도 코드 검사 실패"
+        return False
+    store.write_model(cut, *store.fallback(ref, "L2"))
     verdict, j1_report = j1.judge_article(
-        selected, segment, providers.for_stage("j1"), gates=config.gates, retry=config.retry
+        selected, cut, j1_provider, gates=config.gates, retry=config.retry, attempt=attempt
     )
     run.j1_reports.append(j1_report)
-    store.write_model(verdict, *store.j1_attempt(ref, 1))
+    store.write_model(verdict, *store.j1_attempt(ref, attempt))
     if not j1_report.passed():
-        codes = ", ".join(sorted({v.question_id for v in j1.violations_from(verdict)}))
-        run.dropped_reason = f"J1 ({codes})"
-        return run
+        run.fallback_reason = f"{result.label} → L2 문장 삭제 뒤 J1 재판정 실패"
+        return False
+    return _accept(run, j1.mark_verified(cut, j1_report), "L2", store)
 
-    run.segment = j1.mark_verified(segment, j1_report).model_copy(update={"level": "L0"})
-    store.write_model(run.segment, *store.script(ref))
-    _record_coverage(run, facts, store)
+
+def _j1_failure(segment: Segment, verdict: ArticleVerdict, j1_report) -> _Gate:
+    """J1 FAIL 을 L1 지시와 L2 삭제 자리로 바꾼다.
+
+    판정이 FAIL 인데 span 이 없는 문단(끝까지 ABSTAIN)도 고칠 대상이다. 다만 문장으로
+    짚을 수 없으므로 L2 는 그 문단을 지우지 못한다 (span None).
+    """
+    skip = j1_report.report_tier_turns
+    violations = j1.violations_from(verdict, skip=skip)
+    located = {v.turn_uid for v in violations}
+    unlocated = [
+        t.turn_uid
+        for t in verdict.turns
+        if t.failed() and t.turn_uid not in located and t.turn_uid not in skip
+    ]
+    texts = {t.turn_uid: t.text for t in segment.turns}
+    spans: list[tuple[str, str | None]] = [(v.turn_uid, v.span) for v in violations]
+    spans += [(uid, None) for uid in unlocated]
+    violations += [
+        Violation(
+            turn_uid=uid,
+            question_id="Q1",
+            span=texts.get(uid, "")[:200] or "(빈 문단)",
+            instruction="판정을 확정하지 못했습니다. 카드에 분명히 있는 내용만 남기십시오.",
+        )
+        for uid in unlocated
+    ]
+    codes = sorted({v.question_id for v in violations})
+    return _Gate(False, segment, violations, spans, f"{_J1_GATE} ({', '.join(codes)})")
+
+
+def _accept(run: ArticleRun, segment: Segment, level: str, store: ArtifactStore) -> bool:
+    run.segment = segment.model_copy(update={"level": level})
+    store.write_model(run.segment, *store.script(run.article_ref))
+    return True
+
+
+def _excerpt(
+    run: ArticleRun,
+    config: Config,
+    store: ArtifactStore,
+    broadcast_date: date,
+    order: int,
+    paragraphs: int,
+    *,
+    reason: str | None,
+) -> ArticleRun:
+    """L3 — 원문 발췌. 쓸 문장이 없을 때만 드롭한다."""
+    article = run.article
+    assert article is not None
+    run.fallback_reason = reason
+    label = (run.outline or {}).get("topic_label") or p2.shorten_title(article.title)
+    paragraphs = max(config.length.min_paragraphs, paragraphs)
+    segment, report = fallback.excerpt(
+        article,
+        paragraphs=paragraphs,
+        chars_budget=budget.chars_for_segment(paragraphs),
+        broadcast=broadcast_date,
+        order=order,
+        topic_label=label,
+    )
+    store.write_json(report.as_json(), *store.fallback(run.article_ref, "L3"))
+    if segment is None:
+        run.dropped_reason = f"원문에 쓸 수 있는 본문 문장이 없습니다 ({reason})"
+        return run
+    run.segment = segment
+    store.write_model(segment, *store.script(run.article_ref))
     return run
 
 
@@ -354,7 +537,7 @@ def run_episode(
         report.stopped_reason = "읽을 자료가 없습니다"
         return empty, report
 
-    report.stopped_reason = "P4 이후는 아직 연결되지 않았습니다 (낭독 전환 3단계)"
+    report.stopped_reason = "P4 이후는 아직 연결되지 않았습니다 (낭독 전환 4단계)"
     report.meta = _meta(manifest, store, report, providers)
     store.write_model(report.meta, "meta.json")
     return empty, report

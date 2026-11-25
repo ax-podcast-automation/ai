@@ -75,3 +75,41 @@ def test_bare_hyeonjae_is_allowed():
     """맨 `현재` 는 날짜 기준점이 아니다 (D5). 실기사 종말시계의 두 용례."""
     assert not find_forbidden_relative("지구 종말 시계는 현재 자정 85초 전을 가리키고 있다")
     assert not find_forbidden_relative("현재 상황을 엄중하게 보고 있다")
+
+
+# ── 원문 발췌(L3)의 상대 날짜 — 고쳐 쓰지 않고 뺀다 (계획 P5) ─────────
+
+
+def test_stale_relative_day_detection():
+    """기사 10월 10일에 쓴 "지난 8일"은 10월 30일 방송에서는 맞고 11월 2일 방송에서는 틀리다."""
+    from ax_podcast.text.dates import stale_relative
+
+    published = date(2026, 10, 10)
+    assert not stale_relative("지난 8일 열렸다", published, date(2026, 10, 30))
+    assert stale_relative("지난 8일 열렸다", published, date(2026, 11, 2))
+    assert not stale_relative("오는 20일 열린다", published, date(2026, 10, 15))
+    assert stale_relative("오는 20일 열린다", published, date(2026, 10, 25))
+    assert not stale_relative("지난달 28일 발표했다", date(2026, 10, 5), date(2026, 10, 20))
+    assert stale_relative("지난달 28일 발표했다", date(2026, 10, 5), date(2026, 11, 1))
+
+
+def test_stale_relative_year_and_day_words():
+    from ax_podcast.text.dates import stale_relative
+
+    assert stale_relative("올해 처음 열렸다", date(2026, 12, 30), date(2027, 1, 3))
+    assert not stale_relative("올해 처음 열렸다", date(2026, 10, 1), date(2026, 10, 3))
+    assert stale_relative("오늘 발표했다", date(2026, 10, 1), date(2026, 10, 2))
+    assert not stale_relative("오늘날의 대학은", date(2026, 10, 1), date(2026, 10, 2))
+
+
+def test_relative_dates_inside_quotes_are_the_speakers():
+    from ax_podcast.text.dates import stale_relative
+
+    assert not stale_relative("그는 '지난 8일 결정했다'고 말했다", date(2026, 10, 10), date(2026, 11, 2))
+
+
+def test_unknown_publish_date_is_never_stale():
+    """발행일을 모르면 방송일로 가정한 것이다 — 틀려질 근거가 없다."""
+    from ax_podcast.text.dates import stale_relative
+
+    assert not stale_relative("지난 8일 열렸다", None, date(2026, 11, 2))

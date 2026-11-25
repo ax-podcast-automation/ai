@@ -23,6 +23,7 @@ from ax_podcast.stages.p3_script import (
     _speaker_present,
     apply_autofix,
     draft,
+    fix_paragraphs,
     opinion_rule,
     render_cards,
     render_plan,
@@ -362,3 +363,87 @@ def test_report_records_model_and_prompt_version():
     _, report, _ = run(response_of(("A01.P01", LEAD, ["A01.F01"])))
     assert report.model == "fake-p3"
     assert report.prompt_digest
+
+
+# ── 문단 재작성 (L1) — §1 ② 의 교훈 ─────────────────────────────────
+
+
+def three_paragraphs(*, verified: bool = True) -> Segment:
+    seg = segment_of((LEAD, ["A01.F01"]), ("전날 발표했습니다. 둘째 문단입니다.", ["A01.F02"]), (SECOND, ["A01.F03"]))
+    mark = "J1" if verified else None
+    seg.turns = [t.model_copy(update={"verified_by": mark}) for t in seg.turns]
+    seg.turns[1] = seg.turns[1].model_copy(update={"verified_by": None})
+    return seg
+
+
+FLAG = [Violation(turn_uid="A01.P02", question_id="Q1", span="전날", instruction="날짜를 쓰십시오.")]
+
+
+def fix(segment: Segment, response: str, violations=FLAG):
+    provider = FakeProvider(model="fake-fix", response=response)
+    fixed, report = fix_paragraphs(facts_of(), plan_of(3), segment, violations, provider)
+    return fixed, report, provider
+
+
+def test_echoing_the_flagged_paragraph_changes_nothing():
+    """직전 문단을 그대로 돌려주면 꼭지가 그대로여야 한다 — round-trip."""
+    seg = three_paragraphs(verified=False)
+    p02 = seg.turns[1]
+    fixed, _, _ = fix(seg, response_of(("A01.P02", p02.text, p02.fact_ids)))
+    assert fixed == seg
+
+
+def test_unflagged_paragraphs_are_byte_identical_after_a_fix():
+    seg = three_paragraphs()
+    fixed, report, _ = fix(seg, response_of(("A01.P02", "둘째 문단입니다.", ["A01.F02"])))
+    assert fixed.turns[0] == seg.turns[0]
+    assert fixed.turns[2] == seg.turns[2]
+    assert fixed.turns[1].text == "둘째 문단입니다."
+    assert report.passed(), report.summary()
+
+
+def test_only_changed_paragraphs_lose_their_verification():
+    """통과한 문단은 J1 표시가 남아 다시 판정되지 않는다 (j1.targets)."""
+    fixed, _, _ = fix(three_paragraphs(), response_of(("A01.P02", "둘째 문단입니다.", ["A01.F02"])))
+    assert [t.verified_by for t in fixed.turns] == ["J1", None, "J1"]
+
+
+def test_fix_response_for_an_unflagged_id_is_ignored():
+    """지적받지 않은 문단을 응답에 넣어도 코드가 버린다."""
+    seg = three_paragraphs()
+    fixed, _, _ = fix(
+        seg,
+        response_of(("A01.P01", "바꿔치기한 리드입니다.", []), ("A01.P02", "둘째 문단입니다.", [])),
+    )
+    assert fixed.turns[0] == seg.turns[0]
+
+
+def test_unknown_id_in_a_fix_response_is_ignored():
+    seg = three_paragraphs()
+    fixed, _, _ = fix(
+        seg, response_of(("A01.P09", "없는 문단입니다.", []), ("A01.P02", "둘째 문단입니다.", []))
+    )
+    assert [t.turn_uid for t in fixed.turns] == ["A01.P01", "A01.P02", "A01.P03"]
+
+
+def test_missing_flagged_paragraph_stays_as_it_was():
+    """응답에 지적된 id 가 없으면 고쳐지지 않은 채로 남는다 — 다시 걸려서 다음 칸으로 간다."""
+    seg = three_paragraphs()
+    fixed, report, _ = fix(seg, response_of())
+    assert fixed == seg
+    assert "FORBIDDEN_RELATIVE_DATE" in {f.code for f in report.hard}
+
+
+def test_fix_prompt_shows_neighbours_as_read_only():
+    _, _, provider = fix(three_paragraphs(), response_of())
+    prompt = provider.calls[0].prompt
+    assert "[고칠 문단 A01.P02] 카드: A01.F03" in prompt  # 계획의 카드
+    assert "[읽기만 할 문단 A01.P01]" in prompt
+    assert "[읽기만 할 문단 A01.P03]" in prompt
+    assert "- 전날" in prompt
+    assert "→ 날짜를 쓰십시오." in prompt
+
+
+def test_fix_uses_the_same_cache_prefix_as_the_draft():
+    _, _, provider = fix(three_paragraphs(), response_of())
+    assert provider.calls[0].cache_prefix == render_cards(facts_of())
