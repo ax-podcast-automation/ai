@@ -447,3 +447,22 @@ def test_fix_prompt_shows_neighbours_as_read_only():
 def test_fix_uses_the_same_cache_prefix_as_the_draft():
     _, _, provider = fix(three_paragraphs(), response_of())
     assert provider.calls[0].cache_prefix == render_cards(facts_of())
+
+
+def test_absolute_dates_in_a_draft_are_spoken_from_the_broadcast_date():
+    """카드가 방송일 기준인데도 모델이 절대 날짜를 쓰면, 고치는 방법이 하나뿐이라 코드가 고친다."""
+    from datetime import date
+
+    segment = segment_of(("경희대는 2026년 11월 4일 열린 경기에서 이겼습니다.", []))
+    fixed, findings = apply_autofix(segment, broadcast=date(2026, 11, 26))
+    assert fixed.turns[0].text == "경희대는 지난 4일 열린 경기에서 이겼습니다."
+    assert {f.code for f in findings} == {"AUTOFIX_BROADCAST_DATE"}
+
+
+def test_cards_shown_to_p3_carry_no_iso_dates():
+    """ISO 날짜를 따로 보여주면 모델이 `2026년 11월 4일` 을 다시 쓴다."""
+    from datetime import date
+
+    facts = facts_of()
+    facts.cards[0] = facts.cards[0].model_copy(update={"absolute_dates": [date(2026, 11, 4)]})
+    assert "2026-11-04" not in render_cards(facts)

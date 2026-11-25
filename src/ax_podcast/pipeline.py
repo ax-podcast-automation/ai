@@ -249,7 +249,9 @@ def run_article(
         run.outline = outline
         store.write_json(outline, "p2", "outline", f"{article.article_ref}.json")
 
-        if _ladder(run, selected, outline, config, providers, store, order=order):
+        if _ladder(
+            run, selected, outline, config, providers, store, order=order, broadcast=broadcast_date
+        ):
             _record_coverage(run, facts, store)
             return run
         reason = run.fallback_reason
@@ -283,6 +285,7 @@ def _ladder(
     store: ArtifactStore,
     *,
     order: int,
+    broadcast: date | None = None,
 ) -> bool:
     """L0 → L1 → L2. 통과하면 `run.segment` 를 채우고 True. 못 하면 사유를 남기고 False."""
     ref = selected.article_ref
@@ -315,7 +318,9 @@ def _ladder(
         return _j1_failure(segment, verdict, j1_report)
 
     # L0 — 초안
-    segment, script_report = p3.draft(selected, outline, p3_provider, order=order)
+    segment, script_report = p3.draft(
+        selected, outline, p3_provider, order=order, broadcast=broadcast
+    )
     result = gate(segment, script_report, 1)
     if result.passed:
         return _accept(run, result.segment, "L0", store)
@@ -332,6 +337,7 @@ def _ladder(
             p3_provider,
             attempt=k + 1,
             last=k == limit,
+            broadcast=broadcast,
         )
         result = gate(segment, script_report, k + 1)
         if result.passed:

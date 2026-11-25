@@ -116,3 +116,27 @@ def test_unknown_publish_date_is_never_stale():
     from ax_podcast.text.dates import stale_relative
 
     assert not stale_relative("지난 8일 열렸다", None, date(2026, 11, 2))
+
+
+# ── 카드 문장의 날짜를 방송일 기준으로 (실기사: 그로우쿠·농구, 방송 2026-11-26) ──
+
+
+@pytest.mark.parametrize(
+    ("card", "spoken"),
+    [
+        ("2026년 11월 4일 열린 2026 대학농구 플레이오프", "지난 4일 열린 2026 대학농구 플레이오프"),
+        ("2026년 11월 7일 성균관대를 상대로", "지난 7일 성균관대를 상대로"),
+        ("2027년 1학기부터 도입될 예정이다", "내년 1학기부터 도입될 예정이다"),
+        ("2026년 10월 29일 기준", "지난달 29일 기준"),
+        ("2026년에는 학부생을, 2027년 하반기부터는", "올해에는 학부생을, 내년 하반기부터는"),
+        ("2025년 3월 개관", "지난해 3월 개관"),
+        ("2022년도에는 4강 문턱을", "2022년도에는 4강 문턱을"),
+        ("2024년 5월 1일", "2024년 5월 1일"),
+    ],
+)
+def test_broadcast_form(card: str, spoken: str):
+    """P1 이 절대 날짜로 바꾼 것을 방송일 기준으로 되돌린다. `이천이십육년 십일월 사일` 로
+    읽히지 않게 한다. 1년 넘게 떨어진 연도는 그대로 둔다."""
+    from ax_podcast.text.dates import broadcast_form
+
+    assert broadcast_form(card, date(2026, 11, 26)) == spoken

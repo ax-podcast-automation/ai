@@ -45,6 +45,7 @@ from ..providers import LLMProvider, LLMRequest
 from ..salience import SalienceReport, SalienceScorer, apply_salience
 from ..text import names
 from ..text.autofix import QUOTE_STYLE, normalize_quote_style  # noqa: F401
+from ..text.dates import broadcast_form
 from ..text.jsonish import parse_object
 
 #: 카드와 원문을 대조할 때 쓰는 숫자 토큰. `20.7` `3,247` `85` `2026`
@@ -449,6 +450,15 @@ def extract(
 
     # 결정론 후처리. 여기가 P1의 유일한 관측 지점이다.
     merged = verify(article, facts, broadcast_date)
+    # 검증은 기사 기준 절대 날짜로 끝냈다. 이제 방송에서 말할 형태로 바꾼다 — P3 와 J1 이
+    # 같은 카드를 보므로 판정 근거가 어긋나지 않는다 (`지난 4일`, `내년 1학기`).
+    facts = FactSet(
+        article_ref=facts.article_ref,
+        cards=[
+            c.model_copy(update={"text": broadcast_form(c.text, broadcast_date)})
+            for c in facts.cards
+        ],
+    )
     merged.invalid_cards = report.invalid_cards
     merged.dropped_dates = report.dropped_dates
     merged.skipped_outlook = report.skipped_outlook

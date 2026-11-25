@@ -26,13 +26,14 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from datetime import date
 
 from .. import prompts
 from ..contracts import FactSet, Segment, Turn, Violation
 from ..providers import LLMProvider, LLMRequest
 from ..text import checks
 from ..text.autofix import autofix
-from ..text.dates import FORBIDDEN_RELATIVE, find_forbidden_relative
+from ..text.dates import FORBIDDEN_RELATIVE, broadcast_form, find_forbidden_relative
 from ..text.jsonish import parse_object
 
 #: 문단 길이 밴드(공백 포함). VOU 수기 데모 6문단이 169~239자였다. 리포트 기준이다.
@@ -137,8 +138,8 @@ def render_cards(facts: FactSet) -> str:
         body = [head, card.text]
         if card.quote:
             body.append(f"  인용(글자 그대로 복사): {card.quote}")
-        if card.absolute_dates:
-            body.append("  날짜: " + ", ".join(d.isoformat() for d in card.absolute_dates))
+        # ISO 날짜(`2026-11-04`)는 보여주지 않는다. 날짜는 카드 문장 안에 방송일 기준
+        # 표현으로 들어 있다 — 따로 보여주면 모델이 `2026년 11월 4일` 을 다시 쓴다.
         lines.append("\n".join(body))
     return "\n\n".join(lines)
 
@@ -260,6 +261,7 @@ def draft(
     provider: LLMProvider,
     *,
     order: int = 1,
+    broadcast: date | None = None,
     prompt_name: str = "p3_mono",
 ) -> tuple[Segment, ScriptReport]:
     """낭독 원고 초안(L0). 팩트카드와 진행 계획만 본다."""
@@ -280,7 +282,7 @@ def draft(
     segment, phantom, stray = build_segment(
         parse_object(response.text), facts, outline, order=order
     )
-    segment, fixes = apply_autofix(segment)
+    segment, fixes = apply_autofix(segment, broadcast=broadcast)
     report = verify(segment, facts, phantom=phantom, phantom_paragraphs=stray, planned=planned)
     report.findings.extend(fixes)
     report.model = response.model
@@ -334,6 +336,7 @@ def fix_paragraphs(
     *,
     attempt: int = 2,
     last: bool = False,
+    broadcast: date | None = None,
     prompt_name: str = "p3_mono_fix",
 ) -> tuple[Segment, ScriptReport]:
     """L1 — 지적된 문단만 다시 쓴다. 나머지 문단은 **원래 Turn 객체 그대로** 둔다.
@@ -382,7 +385,7 @@ def fix_paragraphs(
             )
         )
     fixed = segment.model_copy(update={"turns": turns})
-    fixed, fixes = apply_autofix(fixed)
+    fixed, fixes = apply_autofix(fixed, broadcast=broadcast)
     report = verify(
         fixed, facts, phantom=phantom, planned=len(outline["paragraphs"]), attempt=attempt
     )
@@ -395,7 +398,9 @@ def fix_paragraphs(
 # ── 자동 수정 ──────────────────────────────────────────────────────────
 
 
-def apply_autofix(segment: Segment) -> tuple[Segment, list[checks.Finding]]:
+def apply_autofix(
+    segment: Segment, *, broadcast: date | None = None
+) -> tuple[Segment, list[checks.Finding]]:
     """고치는 방법이 하나뿐인 것은 코드가 고친다 — 따옴표, `이날 `.
 
     검사·J1 **앞에서** 적용한다. J1은 고친 텍스트를 판정하므로 통과 사실이 그대로
@@ -409,6 +414,8 @@ def apply_autofix(segment: Segment) -> tuple[Segment, list[checks.Finding]]:
             turns.append(turn)
             continue
         fixed, applied = autofix(turn.text)
+        if broadcast is not None and (dated := broadcast_form(fixed, broadcast)) != fixed:
+            fixed, applied = dated, [*applied, "AUTOFIX_BROADCAST_DATE"]
         findings.extend(checks.Finding(code, turn.turn_uid, turn.text[:60]) for code in applied)
         turns.append(turn.model_copy(update={"text": fixed}) if applied else turn)
     return segment.model_copy(update={"turns": turns}), findings

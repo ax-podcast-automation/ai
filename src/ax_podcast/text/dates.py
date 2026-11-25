@@ -172,3 +172,43 @@ def stale_relative(text: str, published: date | None, broadcast: date) -> bool:
     if _WEEK_WORDS.search(outside) and published.isocalendar()[:2] != broadcast.isocalendar()[:2]:
         return True
     return bool(_DAY_WORDS.search(outside))
+
+
+# ── 카드 문장의 날짜를 방송일 기준 표현으로 ───────────────────────────
+
+_FULL_DATE = re.compile(r"(\d{4})년\s*(\d{1,2})월\s*(\d{1,2})일")
+_YEAR_MONTH = re.compile(r"(\d{4})년\s*(\d{1,2})월(?!\s*\d)")
+#: `2027년 1학기` · `2026년에는`. `2022년도` 는 건드리지 않는다 — `올해도` 는 뜻이 바뀐다.
+_YEAR = re.compile(r"(\d{4})년(?!\s*\d{1,2}월)(?!도)")
+
+
+def broadcast_form(text: str, broadcast: date) -> str:
+    """절대 날짜를 방송일 기준 표현으로 바꾼다 (`relativize`).
+
+    P1 이 기사일 기준 상대 표현을 절대 날짜로 바꿔 두면(`지난 4일` → `2026년 11월 4일`),
+    P3 가 그대로 옮겨 `이천이십육년 십일월 사일` 로 읽힌다. 방송은 방송일 기준으로
+    말한다 — `지난 4일`, `내년 1학기`, `지난달 29일`.
+
+    방송일과 1년 넘게 떨어진 연도(`2022년`)는 그대로 둔다. 틀린 날짜를 만들 일이 없다.
+    """
+
+    def full(m: re.Match[str]) -> str:
+        try:
+            return relativize(date(int(m[1]), int(m[2]), int(m[3])), broadcast, "day")
+        except ValueError:
+            return m[0]
+
+    def year_month(m: re.Match[str]) -> str:
+        month = int(m[2])
+        if not 1 <= month <= 12:
+            return m[0]
+        return relativize(date(int(m[1]), month, 1), broadcast, "month")
+
+    def year(m: re.Match[str]) -> str:
+        if abs(int(m[1]) - broadcast.year) > 1:
+            return m[0]
+        return relativize(date(int(m[1]), 1, 1), broadcast, "year")
+
+    text = _FULL_DATE.sub(full, text)
+    text = _YEAR_MONTH.sub(year_month, text)
+    return _YEAR.sub(year, text)

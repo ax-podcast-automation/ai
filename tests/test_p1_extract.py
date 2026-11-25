@@ -314,7 +314,8 @@ def test_a_bad_date_does_not_drop_the_card():
             }
         ]
     )
-    assert [c.text for c in facts.cards] == ["플랫폼이 2027년 1학기부터 도입될 예정이다."]
+    # 카드 문장은 방송일(2026-09-29) 기준 표현이 된다 — 아래 broadcast_form 테스트 참고.
+    assert [c.text for c in facts.cards] == ["플랫폼이 내년 1학기부터 도입될 예정이다."]
     assert [d.isoformat() for d in facts.cards[0].absolute_dates] == ["2026-08-21"]
     assert [v for _, v in report.dropped_dates] == ["2027", "2027-03", "2027년 1학기"]
     assert report.invalid_cards == []
