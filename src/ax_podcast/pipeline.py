@@ -573,7 +573,7 @@ def run_episode(
         return _finish(assembled, report, manifest, store, providers)
 
     # P5 — 전부 코드다. 읽기 변환은 text 에만 한다. 검증 기록은 P4 산출물에 남아 있다.
-    normalized = p5.normalize(assembled)
+    normalized = p5.normalize(assembled, reading_rules=config.station.reading_rules)
     store.write_model(normalized, *store.normalized())
 
     report.plan = build_plan(

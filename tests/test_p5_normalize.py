@@ -21,7 +21,6 @@ from ax_podcast.providers.fake import FakeProvider
 from ax_podcast.stages import p5_normalize as p5
 from ax_podcast.text.korean_numbers import native, read_number, sino
 
-
 # ── 한자어 수사 ───────────────────────────────────────────────────────
 
 
@@ -404,3 +403,41 @@ def test_other_months_are_regular():
 def test_date_form_uses_the_same_month_readings():
     assert p5.normalize_numbers("2026.06.05") == "이천이십육년 유월 오일"
     assert p5.normalize_numbers("2026.10.30") == "이천이십육년 시월 삼십일"
+
+
+# ── 실기사(농구 플레이오프·그로우쿠)에서 나온 읽기 ─────────────────────
+
+
+@pytest.mark.parametrize(
+    ("written", "spoken"),
+    [
+        ("32대 32 동점", "삼십이 대 삼십이 동점"),
+        ("64대 61로 승리", "육십사 대 육십일로 승리"),
+        ("3대 1로", "삼 대 일로"),
+        ("차량 2대가", "차량 두 대가"),
+    ],
+)
+def test_score_is_read_in_sino_on_both_sides(written: str, spoken: str):
+    """점수의 `대` 를 고유어 조사로 읽으면 `서른두 대 삼십이` 가 된다."""
+    assert p5.normalize_numbers(written) == spoken
+
+
+@pytest.mark.parametrize(
+    ("written", "spoken"),
+    [("경기 종료 2분 전까지", "경기 종료 이 분 전까지"), ("40분 풀타임", "사십 분 풀타임")],
+)
+def test_written_minutes_are_sino(written: str, spoken: str):
+    """숫자로 쓴 `분` 은 시간이다. `두 분 전` 은 사람 높임으로 들린다."""
+    assert p5.normalize_numbers(written) == spoken
+
+
+def test_station_reading_rules_come_before_acronyms():
+    """규칙으로 못 읽는 고유명사는 방송국에 확인한 읽기를 쓴다. 약어 변환보다 먼저."""
+    rules = {"Grow-KHU": "그로우쿠", "Aladdin알라딘": "알라딘"}
+    assert p5.apply_reading_rules("Grow-KHU는 Aladdin알라딘과 다릅니다", rules) == "그로우쿠는 알라딘과 다릅니다"
+    script = script_of()
+    script.segments[0].turns[0] = script.segments[0].turns[0].model_copy(
+        update={"text": "Grow-KHU가 KHU와 함께 도입됩니다."}
+    )
+    normalized = p5.normalize(script, reading_rules=rules)
+    assert normalized.segments[0].turns[0].text == "그로우쿠가 케이에이치유와 함께 도입됩니다."

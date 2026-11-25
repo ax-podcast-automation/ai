@@ -95,6 +95,8 @@ class StationConfig:
         default_factory=lambda: ["지금까지 {program}이었습니다. 들어주셔서 감사합니다."]
     )
     transitions: TransitionConfig = field(default_factory=TransitionConfig)
+    #: 고유명사 읽기. 규칙으로 읽을 수 없는 이름을 방송국에 확인한 대로 (`Grow-KHU: 그로우쿠`).
+    reading_rules: dict[str, str] = field(default_factory=dict)
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any] | None) -> StationConfig:
@@ -111,6 +113,7 @@ class StationConfig:
             opening=lines(raw.get("opening"), default.opening),
             closing=lines(raw.get("closing"), default.closing),
             transitions=TransitionConfig(**(raw.get("transitions") or {})),
+            reading_rules={str(k): str(v) for k, v in (raw.get("reading_rules") or {}).items()},
         )
 
 
