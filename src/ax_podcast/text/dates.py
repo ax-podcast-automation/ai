@@ -110,7 +110,7 @@ def find_forbidden_relative(text: str) -> list[str]:
 #: 기사 작성일 기준 상대 표현. 원문을 그대로 옮기는 L3 에서만 쓴다 — P3 원고는 카드의
 #: 절대 날짜를 보고 쓰므로 이런 표현이 생길 자리가 없다.
 _DAY_PAST = re.compile(r"(?<![가-힣])지난\s*([0-9]{1,2})일")
-_DAY_NEXT = re.compile(r"(?<![가-힣])오는\s*([0-9]{1,2})일")
+_DAY_NEXT = re.compile(r"(?<![가-힣])(?:다가)?오는\s*([0-9]{1,2})일")
 _DAY_PREV_MONTH = re.compile(r"(?<![가-힣])지난달\s*([0-9]{1,2})일")
 _YEAR_WORDS = re.compile(r"올해|지난해|작년|내년")
 _MONTH_WORDS = re.compile(r"이번\s*달|이달|지난달|다음\s*달")

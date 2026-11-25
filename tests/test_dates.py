@@ -89,6 +89,9 @@ def test_stale_relative_day_detection():
     assert stale_relative("지난 8일 열렸다", published, date(2026, 11, 2))
     assert not stale_relative("오는 20일 열린다", published, date(2026, 10, 15))
     assert stale_relative("오는 20일 열린다", published, date(2026, 10, 25))
+    # 실기사(농구 플레이오프): "다가오는 7일" 도 같은 표현이다.
+    assert stale_relative("다가오는 20일 열린다", published, date(2026, 10, 25))
+    assert not stale_relative("다가오는 20일 열린다", published, date(2026, 10, 15))
     assert not stale_relative("지난달 28일 발표했다", date(2026, 10, 5), date(2026, 10, 20))
     assert stale_relative("지난달 28일 발표했다", date(2026, 10, 5), date(2026, 11, 1))
 
