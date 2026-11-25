@@ -41,13 +41,11 @@ models:
   p1: gemini:gemini-2.5-pro
   p2b: gemini:gemini-2.5-pro
   p3: gemini:gemini-2.5-pro
-  p4b: gemini:gemini-2.5-flash
   # P5b는 기본값으로 호출하지 않는다 — 실측에서 역효과였다(docs/README.md 13번).
   # 느낌표는 음을 꺾고, 쉼표를 더하면 모델이 스스로 넣는 호흡과 겹쳐 끊긴다.
   # 배치는 남겨둔다. 쓸 만한 프롬프트를 찾으면 그때 켠다.
   p5b: anthropic:claude-haiku-4-5
   j1: anthropic:claude-opus-5
-  j2: anthropic:claude-opus-5
 
 # 길이 예산. 목표가 아니라 리포트 기준이다.
 # 팩트카드 수가 꼭지당 Q&A 쌍 수를 정하고, 총 길이는 그 결과값이다.
@@ -60,7 +58,6 @@ length:
 # 재시도 한도.
 retry:
   j1_rewrite: 3 # 초과하면 사람 검토 큐
-  j2_bridge: 3 # 초과하면 "다음 소식입니다."로 폴백
   abstain_resample: 3
 
 # P2a 선택. 실기사 4건이 전부 꼭지 예산보다 길어 압축이 기본 상황이다.

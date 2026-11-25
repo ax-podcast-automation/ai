@@ -552,12 +552,6 @@ def coverage(
     declared: set[str] = set()
     for turn in segment.turns:
         declared.update(turn.fact_ids)
-        declared.update(turn.premise_fact_ids)
-        if turn.parts:
-            parts = turn.parts
-            for part in (parts.recap, parts.bridge, parts.headline, parts.question):
-                if part:
-                    declared.update(part.fact_ids)
 
     report = CoverageReport(
         article_ref=selected.article_ref,

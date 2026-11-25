@@ -28,7 +28,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..contracts import EpisodeScript, Turn
-from ..stages.p4_merge import render_groups
 from ..text import budget
 
 #: 화자가 바뀌는 자리의 묵음. legacy 실측값이다.
@@ -99,7 +98,7 @@ def build_plan(
     """대본을 클립 목록으로. 묶음 단위이고 문장 단위가 아니다."""
     plan = TTSPlan(episode_id=script.episode_id, voices=dict(voices))
 
-    groups = [g for g in render_groups(script) if _group_text(g)]
+    groups = [g for g in _speaker_runs(script) if _group_text(g)]
     for index, group in enumerate(groups, start=1):
         speaker = group[0].speaker
         if speaker not in voices:
@@ -119,6 +118,13 @@ def build_plan(
         plan.warnings.append("읽을 내용이 없습니다")
     _check_unreadable(plan)
     return plan
+
+
+def _speaker_runs(script: EpisodeScript) -> list[list[Turn]]:
+    """턴 하나가 클립 하나다. 1인 낭독은 화자가 하나라 화자 묶음이 의미가 없다 —
+    묶으면 2~3분이 한 번에 생성돼 장문 드리프트가 생긴다 (render_single_anchor 참고).
+    6단계에서 전환 멘트를 첫 문단에 붙이고 경계별 쉼을 넣는다."""
+    return [[turn] for turn in script.all_turns()]
 
 
 def _group_text(group: list[Turn]) -> str:

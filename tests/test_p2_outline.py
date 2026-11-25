@@ -18,10 +18,8 @@ import pytest
 
 from ax_podcast.config import SelectionConfig
 from ax_podcast.contracts import (
-    BridgeParts,
     FactCard,
     FactSet,
-    Part,
     Segment,
     Turn,
 )
@@ -438,32 +436,27 @@ def test_outline_without_cards_fails_loudly():
 # ── P2c 커버리지 ──────────────────────────────────────────────────────
 
 
-def segment_declaring(fact_ids: list[str], *, headline_ids: list[str] | None = None) -> Segment:
+def segment_declaring(fact_ids: list[str], *, lead_ids: list[str] | None = None) -> Segment:
     turns = [
         Turn(
-            turn_uid="A01.T001",
+            turn_uid="A01.P02",
             article_ref="A01",
-            speaker="REPORTER",
-            role="ANSWER",
+            role="NEWS",
             origin="P3",
-            text="답변입니다.",
+            text="둘째 문단입니다.",
             fact_ids=fact_ids,
         )
     ]
-    if headline_ids:
+    if lead_ids:
         turns.insert(
             0,
             Turn(
-                turn_uid="A01.T000",
+                turn_uid="A01.P01",
                 article_ref="A01",
-                speaker="ANCHOR",
-                role="LEAD_Q",
+                role="NEWS",
                 origin="P3",
-                text="도입입니다.",
-                parts=BridgeParts(
-                    headline=Part(text="헤드라인", origin="P3", fact_ids=headline_ids),
-                    question=Part(text="질문입니다?", origin="P3"),
-                ),
+                text="리드 문단입니다.",
+                fact_ids=lead_ids,
             ),
         )
     return Segment(segment_id="S01", article_ref="A01", order=1, topic_label="교부금", turns=turns)
@@ -502,11 +495,11 @@ def test_phantom_reference_always_fails():
     assert not report.passed()
 
 
-def test_headline_part_fact_ids_count_as_used():
-    """BRIDGE_Q는 턴 하나이되 part마다 생성 주체가 다르다. part 선언도 봐야 한다."""
+def test_every_paragraph_counts_toward_coverage():
+    """리드 문단의 선언도 사용으로 센다."""
     report = coverage(
         three_cards(),
-        segment_declaring(["A01.F02", "A01.F03"], headline_ids=["A01.F01"]),
+        segment_declaring(["A01.F02", "A01.F03"], lead_ids=["A01.F01"]),
     )
     assert report.missing == []
     assert report.passed()

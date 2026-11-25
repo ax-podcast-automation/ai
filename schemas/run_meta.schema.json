@@ -39,18 +39,6 @@
           "default": null,
           "title": "P3 Model"
         },
-        "p4b_model": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "P4B Model"
-        },
         "j1_model": {
           "anyOf": [
             {
@@ -62,18 +50,6 @@
           ],
           "default": null,
           "title": "J1 Model"
-        },
-        "j2_model": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "J2 Model"
         },
         "prompt_hashes": {
           "additionalProperties": {

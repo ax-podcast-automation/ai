@@ -427,10 +427,10 @@ def check_value_preserved(before: str, after: str) -> bool:
 
 
 def normalize_turn(turn: Turn) -> Turn:
-    """턴 하나. parts는 건드리지 않는다 — 검증 기록은 원문에 붙어 있어야 한다.
+    """턴 하나. `text` 만 읽기용으로 바꾸고 검증 표시는 그대로 둔다.
 
-    `text` 만 읽기용으로 바꾼다. parts 의 원문이 남아 있어야 사람이 검토 화면에서
-    무엇이 판정됐는지 볼 수 있고, J1·J2 통과 기록이 가리키는 문자열도 그쪽이다.
+    J1 판정·L3 원문 대조가 가리키는 문자열은 P4 산출물(`p4/episode_merged.json`)에
+    남아 있다. 이 출력은 TTS 입력이지 검증 기록이 아니다.
     """
     return turn.model_copy(update={"text": normalize_numbers(turn.text)})
 

@@ -45,10 +45,12 @@ from ..providers import LLMProvider, LLMRequest
 from ..text.jsonish import parse_object
 
 #: 판정 대상이 아닌 턴. 고정 문구는 코드가 넣었으므로 검증할 것이 없다.
-SKIP_ROLES = frozenset({"OPENING", "CLOSING"})
+SKIP_ROLES = frozenset({"OPENING", "TRANSITION", "CLOSING"})
 
 #: `intro_strict: false` 일 때 게이트에서 빼는 역할.
 #: 판정 자체는 계속 돌린다 — true 로 바꿨을 때 몇 건 걸릴지 미리 알기 위해서다.
+#: 1인 낭독에는 이 역할이 없다 — 모든 문단이 critical 이고, 이는 지금 프리셋의
+#: `intro_strict: true` 와 동작이 같다. tier 장치는 바꾸지 않고 그대로 둔다 (설계안 §6).
 INTRO_ROLES = frozenset({"LEAD_Q", "BRIDGE_Q"})
 
 #: 재작성 지시문 템플릿. LLM이 자유 서술하면 재작성 방향이 흔들린다.
@@ -152,31 +154,13 @@ def cache_prefix(facts: FactSet) -> str:
 
 
 def judged_text(turn: Turn) -> str:
-    """J1이 보는 문자열.
-
-    BRIDGE_Q 는 part마다 생성 주체가 다르다. P4b가 만든 recap/bridge 는 J2 소관이므로
-    여기서는 P3가 만든 part만 본다 (architecture.md 3장). P3 직후에는 아직
-    recap/bridge 가 없지만, 사람이 고친 대본을 재검증할 때를 위해 걸러둔다.
-    """
-    if turn.parts:
-        return " ".join(
-            p.text
-            for p in (turn.parts.headline, turn.parts.question)
-            if p and p.text and p.origin == "P3"
-        ).strip()
+    """J1이 보는 문자열 — 문단 본문 그대로."""
     return turn.text.strip()
 
 
 def declared_ids(turn: Turn) -> list[str]:
-    """이 턴이 근거로 선언한 카드. 인트로는 headline part가 들고 있다."""
-    ids = list(turn.fact_ids) + list(turn.premise_fact_ids)
-    if turn.parts and turn.parts.headline:
-        ids += turn.parts.headline.fact_ids
-    out: list[str] = []
-    for fid in ids:
-        if fid not in out:
-            out.append(fid)
-    return out
+    """이 문단이 근거로 선언한 카드."""
+    return list(dict.fromkeys(turn.fact_ids))
 
 
 def targets(segment: Segment) -> list[Turn]:
@@ -198,8 +182,8 @@ def judge_turn(
     provider: LLMProvider,
     *,
     turn_uid: str = "",
-    speaker: str = "REPORTER",
-    role: str = "ANSWER",
+    speaker: str = "ANNOUNCER",
+    role: str = "NEWS",
     prefix: str | None = None,
 ) -> tuple[list[JudgeAnswer], object]:
     """문항 셋을 한 번에 묻는다. 돌려주는 것은 판정과 응답 메타데이터다."""
@@ -362,10 +346,10 @@ def judge_article(
     retry: RetryConfig | None = None,
     attempt: int = 1,
 ) -> tuple[ArticleVerdict, J1Report]:
-    """꼭지 하나를 턴별로 판정한다.
+    """꼭지 하나를 문단별로 판정한다.
 
-    기사 단위 하드 게이트다. 한 턴이라도 FAIL이면 꼭지 전체를 P3가 다시 쓴다 —
-    턴만 고치면 앵커 질문과 리포터 답변의 짝이 깨진다.
+    이미 검증된 문단(`verified_by`)은 건너뛴다. 그래서 문단 재작성(L1) 뒤에 다시
+    부르면 바뀐 문단만 판정된다. 한 문단이라도 FAIL이면 꼭지가 통과하지 못한다.
     """
     gates = gates or GateConfig()
     retry = retry or RetryConfig()
@@ -470,11 +454,11 @@ def violations_from(verdict: ArticleVerdict, *, skip: list[str] | None = None) -
 
 
 def mark_verified(segment: Segment, report: J1Report) -> Segment:
-    """통과한 턴에 `verified_by="J1"` 을 박는다.
+    """통과한 문단에 `verified_by="J1"` 을 박는다.
 
-    이게 없으면 J2가 P3 문장까지 판정해서 같은 문장에 다른 판정이 붙는다
-    (캘리브레이션 오염). J2의 검사 범위가 `verified_by is None` 이라는 것이
-    architecture.md 3장 표의 전부다.
+    문단 재작성(L1)이 바뀐 문단만 다시 판정할 수 있는 근거가 이것이다 —
+    `targets()` 는 이미 검증된 문단을 건너뛴다. 조립 뒤 `unverified()` 가 비어
+    있어야 한다는 검사도 이 표시에 기댄다.
     """
     failed = {t.turn_uid for t in (report.verdict.turns if report.verdict else []) if t.failed()}
     judged = {t.turn_uid for t in targets(segment)}
@@ -484,13 +468,5 @@ def mark_verified(segment: Segment, report: J1Report) -> Segment:
         if turn.turn_uid not in judged or turn.turn_uid in failed:
             turns.append(turn)
             continue
-        parts = turn.parts
-        if parts:
-            update = {}
-            for name in ("headline", "question"):
-                part = getattr(parts, name)
-                if part and part.origin == "P3":
-                    update[name] = part.model_copy(update={"verified_by": "J1"})
-            parts = parts.model_copy(update=update)
-        turns.append(turn.model_copy(update={"verified_by": "J1", "parts": parts}))
+        turns.append(turn.model_copy(update={"verified_by": "J1"}))
     return segment.model_copy(update={"turns": turns})

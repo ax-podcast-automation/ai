@@ -1,5 +1,7 @@
 # P4 설계 — 에피소드 병합 및 연결 생성
 
+> **대담 경로(`dialogue-v1`) 문서.** main 은 2026-11-26 부터 1인 낭독이다 — [monologue_and_coverage.md](monologue_and_coverage.md), [legacy/dialogue/README.md](../../legacy/dialogue/README.md).
+
 작성일: 2026-09-18
 버전: 1.0
 범위: J1 통과 기사 대본 N건 → J2 입력 에피소드 대본 1건

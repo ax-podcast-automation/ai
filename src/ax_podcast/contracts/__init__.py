@@ -6,8 +6,8 @@
 """
 
 from .common import (
-    BridgeRelation,
     FactType,
+    Level,
     Origin,
     Speaker,
     TurnRole,
@@ -24,23 +24,21 @@ from .judge import (
     Violation,
 )
 from .run import RunMeta, StageVersions, new_run_id
-from .script import BridgeParts, EpisodeScript, Part, Segment, Turn
+from .script import EpisodeScript, Segment, Turn
 from .source import Article, Manifest, Source, SourceUnit
 
 __all__ = [
     "Article",
     "ArticleVerdict",
     "AttributionSubtype",
-    "BridgeParts",
-    "BridgeRelation",
     "EpisodeScript",
     "FactCard",
     "FactSet",
     "FactType",
     "JudgeAnswer",
+    "Level",
     "Manifest",
     "Origin",
-    "Part",
     "QuestionId",
     "RunMeta",
     "Segment",

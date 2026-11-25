@@ -25,7 +25,6 @@ class LengthConfig:
 @dataclass
 class RetryConfig:
     j1_rewrite: int = 3
-    j2_bridge: int = 3
     abstain_resample: int = 3
 
 

@@ -46,14 +46,8 @@ def reference(tmp_path: Path, name: str) -> str:
     return str(path)
 
 
-def turn(uid: str, speaker: str, text: str) -> Turn:
-    return Turn(
-        turn_uid=uid,
-        speaker=speaker,  # type: ignore[arg-type]
-        role="ANSWER",
-        origin="P3",
-        text=text,
-    )
+def turn(uid: str, text: str) -> Turn:
+    return Turn(turn_uid=uid, role="NEWS", origin="P3", text=text)
 
 
 def script_of(*turns: Turn) -> EpisodeScript:
@@ -74,18 +68,15 @@ def script_of(*turns: Turn) -> EpisodeScript:
 
 @pytest.fixture
 def voices(tmp_path: Path) -> dict[str, str]:
-    return {
-        "ANCHOR": reference(tmp_path, "anchor"),
-        "REPORTER": reference(tmp_path, "reporter"),
-    }
+    return {"ANNOUNCER": reference(tmp_path, "announcer")}
 
 
-def alternating_plan(voices: dict[str, str]):
+def paragraph_plan(voices: dict[str, str]):
     return build_plan(
         script_of(
-            turn("A01.T001", "ANCHOR", "앵커 발화입니다."),
-            turn("A01.T002", "REPORTER", "리포터 발화입니다."),
-            turn("A01.T003", "ANCHOR", "다시 앵커입니다."),
+            turn("A01.T001", "첫 문단입니다."),
+            turn("A01.T002", "둘째 문단입니다."),
+            turn("A01.T003", "셋째 문단입니다."),
         ),
         voices,
     )
@@ -96,7 +87,7 @@ def alternating_plan(voices: dict[str, str]):
 
 def test_render_writes_clips_and_the_episode(tmp_path: Path, voices: dict[str, str]):
     cloner = FakeCloner()
-    result = render(alternating_plan(voices), tmp_path, cloner=cloner)
+    result = render(paragraph_plan(voices), tmp_path, cloner=cloner)
 
     assert result.rendered, result.summary()
     assert len(result.clips) == 3
@@ -108,13 +99,13 @@ def test_render_writes_clips_and_the_episode(tmp_path: Path, voices: dict[str, s
 def test_speaker_is_passed_so_icl_mode_can_apply(tmp_path: Path, voices: dict[str, str]):
     """참조 음성의 전사가 화자별로 다르다. 어느 화자인지 넘겨야 ICL 을 고를 수 있다."""
     cloner = FakeCloner()
-    render(alternating_plan(voices), tmp_path, cloner=cloner)
-    assert [speaker for speaker, _ in cloner.calls] == ["ANCHOR", "REPORTER", "ANCHOR"]
+    render(paragraph_plan(voices), tmp_path, cloner=cloner)
+    assert [speaker for speaker, _ in cloner.calls] == ["ANNOUNCER"] * 3
 
 
 def test_pause_lands_between_clips_only(tmp_path: Path, voices: dict[str, str]):
-    """문장 끝마다 묵음을 넣으면 억양이 끊긴다 — 실측. 화자가 바뀌는 자리에만 넣는다."""
-    plan = alternating_plan(voices)
+    """문장 끝마다 묵음을 넣으면 억양이 끊긴다 — 실측. 클립 사이에만 넣는다."""
+    plan = paragraph_plan(voices)
     result = render(plan, tmp_path, cloner=FakeCloner())
 
     data, rate = sf.read(str(result.episode_path), dtype="float32")
@@ -126,7 +117,7 @@ def test_pause_lands_between_clips_only(tmp_path: Path, voices: dict[str, str]):
 
 def test_last_clip_has_no_trailing_silence(tmp_path: Path, voices: dict[str, str]):
     """끝나고 숨 쉬지 않는다."""
-    plan = build_plan(script_of(turn("A01.T001", "ANCHOR", "하나뿐입니다.")), voices)
+    plan = build_plan(script_of(turn("A01.T001", "하나뿐입니다.")), voices)
     result = render(plan, tmp_path, cloner=FakeCloner())
 
     data, rate = sf.read(str(result.episode_path), dtype="float32")
@@ -139,7 +130,7 @@ def test_silence_is_actually_quiet(tmp_path: Path, voices: dict[str, str]):
     0으로 단정하지 않는다 — 에피소드를 mp3 로 쓰므로 0.1에서 0으로 급변하는 자리에
     손실 압축의 링잉이 남는다. 코덱 특성이지 조립 버그가 아니다.
     """
-    plan = alternating_plan(voices)
+    plan = paragraph_plan(voices)
     result = render(plan, tmp_path, cloner=FakeCloner())
     data, rate = sf.read(str(result.episode_path), dtype="float32")
 
@@ -152,7 +143,7 @@ def test_silence_is_actually_quiet(tmp_path: Path, voices: dict[str, str]):
 
 
 def test_clips_can_be_discarded(tmp_path: Path, voices: dict[str, str]):
-    result = render(alternating_plan(voices), tmp_path, cloner=FakeCloner(), keep_clips=False)
+    result = render(paragraph_plan(voices), tmp_path, cloner=FakeCloner(), keep_clips=False)
     assert result.clips == []
     assert result.episode_path.exists()
 
@@ -166,7 +157,7 @@ def test_differing_clip_rates_are_resampled(tmp_path: Path, voices: dict[str, st
             rate = 16_000 if len(self.calls) % 2 else RATE
             return np.full(int(rate * CLIP_SECONDS), 0.1, dtype="float32"), rate
 
-    result = render(alternating_plan(voices), tmp_path, cloner=Drifting())
+    result = render(paragraph_plan(voices), tmp_path, cloner=Drifting())
     data, rate = sf.read(str(result.episode_path), dtype="float32")
     expected = 3 * CLIP_SECONDS + 2 * TURN_PAUSE_MS / 1000
     assert len(data) / rate == pytest.approx(expected, abs=0.05)
@@ -194,8 +185,8 @@ def test_reference_is_converted_to_16k_mono(tmp_path: Path):
 
 def test_unreadable_reference_is_reported_not_crashed(tmp_path: Path):
     plan = build_plan(
-        script_of(turn("A01.T001", "ANCHOR", "발화입니다.")),
-        {"ANCHOR": str(tmp_path / "없는파일.mp3")},
+        script_of(turn("A01.T001", "발화입니다.")),
+        {"ANNOUNCER": str(tmp_path / "없는파일.mp3")},
     )
     result = render(plan, tmp_path, cloner=FakeCloner())
     assert not result.rendered
@@ -204,7 +195,7 @@ def test_unreadable_reference_is_reported_not_crashed(tmp_path: Path):
 
 def test_missing_voice_skips_before_loading_the_model(tmp_path: Path):
     """모델을 올리기 전에 막아야 한다. 올리는 데 시간이 든다."""
-    plan = build_plan(script_of(turn("A01.T001", "ANCHOR", "발화입니다.")), {})
+    plan = build_plan(script_of(turn("A01.T001", "발화입니다.")), {})
     cloner = FakeCloner()
     result = render(plan, tmp_path, cloner=cloner)
 
@@ -229,7 +220,7 @@ def test_synthesis_failure_keeps_the_clips_made_so_far(tmp_path: Path, voices: d
                 raise RuntimeError("의도된 실패")
             return np.full(int(RATE * CLIP_SECONDS), 0.1, dtype="float32"), RATE
 
-    result = render(alternating_plan(voices), tmp_path, cloner=FailsOnSecond())
+    result = render(paragraph_plan(voices), tmp_path, cloner=FailsOnSecond())
     assert not result.rendered
     assert "합성 실패" in result.skipped_reason
     assert len(result.clips) == 1 and result.clips[0].exists()

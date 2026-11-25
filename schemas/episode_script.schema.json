@@ -1,120 +1,7 @@
 {
   "$defs": {
-    "BridgeParts": {
-      "description": "LEAD_Q / BRIDGE_Q 의 내부 구조.\n\nLEAD_Q(첫 꼭지)는 이전 꼭지가 없으므로 recap/bridge가 None이다.",
-      "properties": {
-        "recap": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Part"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "직전 꼭지 마무리 한 문장. 직전 기자 답변에 실제 나온 내용만 허용"
-        },
-        "bridge": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Part"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "전환 문장. 두 꼭지 사이 인과관계를 주장하지 않는다"
-        },
-        "relation": {
-          "anyOf": [
-            {
-              "enum": [
-                "shift",
-                "contrast",
-                "expand"
-              ],
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Relation"
-        },
-        "headline": {
-          "$ref": "#/$defs/Part",
-          "description": "새 꼭지 헤드라인. fact_ids 필수"
-        },
-        "question": {
-          "$ref": "#/$defs/Part",
-          "description": "첫 질문"
-        }
-      },
-      "required": [
-        "headline",
-        "question"
-      ],
-      "title": "BridgeParts",
-      "type": "object"
-    },
-    "Part": {
-      "description": "턴을 구성하는 조각 하나. 생성 주체와 검증 주체를 각자 갖는다.",
-      "properties": {
-        "text": {
-          "title": "Text",
-          "type": "string"
-        },
-        "origin": {
-          "enum": [
-            "P0",
-            "P1",
-            "P2",
-            "P3",
-            "P4b",
-            "template",
-            "human"
-          ],
-          "title": "Origin",
-          "type": "string"
-        },
-        "verified_by": {
-          "anyOf": [
-            {
-              "enum": [
-                "J1",
-                "J2",
-                "code",
-                "human"
-              ],
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Verified By"
-        },
-        "fact_ids": {
-          "items": {
-            "type": "string"
-          },
-          "title": "Fact Ids",
-          "type": "array"
-        }
-      },
-      "required": [
-        "text",
-        "origin"
-      ],
-      "title": "Part",
-      "type": "object"
-    },
     "Segment": {
-      "description": "꼭지 하나 = 기사 한 건에 대응하는 턴 묶음.",
+      "description": "꼭지 하나 = 기사 한 건에 대응하는 문단 묶음.",
       "properties": {
         "segment_id": {
           "description": "S01",
@@ -130,13 +17,25 @@
           "type": "integer"
         },
         "topic_label": {
-          "description": "P4b가 다음 기사를 부를 이름. 제목 단어만 사용",
+          "description": "꼭지 이름. 기사 제목의 단어만 쓴다",
           "title": "Topic Label",
           "type": "string"
         },
         "topic_label_origin": {
           "default": "llm_shortened",
           "title": "Topic Label Origin",
+          "type": "string"
+        },
+        "level": {
+          "default": "L0",
+          "description": "폴백 사다리의 어느 단계에서 나왔는가. L0 초안 · L1 문단 재작성 · L2 문장 삭제 · L3 원문 발췌",
+          "enum": [
+            "L0",
+            "L1",
+            "L2",
+            "L3"
+          ],
+          "title": "Level",
           "type": "string"
         },
         "turns": {
@@ -157,9 +56,10 @@
       "type": "object"
     },
     "Turn": {
+      "description": "낭독 단위 하나 — 기사 문단, 전환 멘트, 오프닝, 클로징.",
       "properties": {
         "turn_uid": {
-          "description": "A01.T001 / X.BR.A01-A03 / X.OPEN.1 — 영구 불변. 재생성해도 바뀌지 않아야 재시도 이력과 사람 라벨이 어긋나지 않는다",
+          "description": "A01.P01 (기사 문단) / X.TR.A01 (전환) / X.OPEN.1 / X.CLOSE.1 — 영구 불변. 문단 재작성(L1)은 이 id 로 문단을 맞춘다. 위치로 맞추지 않는다",
           "title": "Turn Uid",
           "type": "string"
         },
@@ -176,20 +76,16 @@
           "title": "Article Ref"
         },
         "speaker": {
-          "enum": [
-            "ANCHOR",
-            "REPORTER"
-          ],
+          "const": "ANNOUNCER",
+          "default": "ANNOUNCER",
           "title": "Speaker",
           "type": "string"
         },
         "role": {
           "enum": [
             "OPENING",
-            "LEAD_Q",
-            "BRIDGE_Q",
-            "FOLLOWUP_Q",
-            "ANSWER",
+            "TRANSITION",
+            "NEWS",
             "CLOSING"
           ],
           "title": "Role",
@@ -201,7 +97,6 @@
             "P1",
             "P2",
             "P3",
-            "P4b",
             "template",
             "human"
           ],
@@ -213,7 +108,6 @@
             {
               "enum": [
                 "J1",
-                "J2",
                 "code",
                 "human"
               ],
@@ -227,62 +121,28 @@
           "title": "Verified By"
         },
         "text": {
-          "description": "parts가 있으면 코드가 조합한 결과",
           "title": "Text",
           "type": "string"
         },
-        "parts": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/BridgeParts"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
         "fact_ids": {
-          "description": "ANSWER가 근거로 삼은 카드",
+          "description": "이 문단이 근거로 삼은 팩트카드 (P3)",
           "items": {
             "type": "string"
           },
           "title": "Fact Ids",
           "type": "array"
         },
-        "premise_fact_ids": {
-          "description": "질문 턴이 전제로 말해버린 사실",
+        "source_unit_ids": {
+          "description": "이 문단이 그대로 옮긴 원문 문장 (P0, L3 발췌). 원문 대조를 다시 돌릴 수 있다",
           "items": {
             "type": "string"
           },
-          "title": "Premise Fact Ids",
+          "title": "Source Unit Ids",
           "type": "array"
-        },
-        "asks_about": {
-          "description": "이 질문이 실제로 묻는 사실",
-          "items": {
-            "type": "string"
-          },
-          "title": "Asks About",
-          "type": "array"
-        },
-        "render_group": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "같은 화자가 연속하는 턴을 TTS에서 이어 붙이기 위한 묶음. 턴 자체는 쪼개진 채로 둔다 (브릿지만 재생성할 수 있어야 하므로)",
-          "title": "Render Group"
         }
       },
       "required": [
         "turn_uid",
-        "speaker",
         "role",
         "origin",
         "text"
@@ -291,7 +151,7 @@
       "type": "object"
     }
   },
-  "description": "P4c 출력 = J2 입력 = P5 입력.",
+  "description": "P4 출력 = P5 입력.",
   "properties": {
     "episode_id": {
       "title": "Episode Id",

@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import pytest
 
-from ax_podcast.contracts import BridgeParts, EpisodeScript, Part, Segment, Turn
+from ax_podcast.contracts import EpisodeScript, Segment, Turn
 from ax_podcast.providers.fake import FakeProvider
 from ax_podcast.stages import p5_normalize as p5
 from ax_podcast.text.korean_numbers import native, read_number, sino
@@ -302,7 +302,6 @@ def script_of() -> EpisodeScript:
         opening=[
             Turn(
                 turn_uid="X.OPEN.1",
-                speaker="ANCHOR",
                 role="OPENING",
                 origin="template",
                 verified_by="code",
@@ -317,22 +316,13 @@ def script_of() -> EpisodeScript:
                 topic_label="교육교부금",
                 turns=[
                     Turn(
-                        turn_uid="A01.T001",
+                        turn_uid="A01.P01",
                         article_ref="A01",
-                        speaker="ANCHOR",
-                        role="LEAD_Q",
+                        role="NEWS",
                         origin="P3",
                         verified_by="J1",
-                        text="네, 그럼 첫 번째 소식입니다. 20.7%가 배분됩니다. 어떻습니까?",
-                        parts=BridgeParts(
-                            headline=Part(
-                                text="20.7%가 배분됩니다.",
-                                origin="P3",
-                                verified_by="J1",
-                                fact_ids=["A01.F01"],
-                            ),
-                            question=Part(text="어떻습니까?", origin="P3", verified_by="J1"),
-                        ),
+                        text="첫 번째 소식입니다. 20.7%가 배분됩니다.",
+                        fact_ids=["A01.F01"],
                     )
                 ],
             )
@@ -340,7 +330,6 @@ def script_of() -> EpisodeScript:
         closing=[
             Turn(
                 turn_uid="X.CLOSE.1",
-                speaker="ANCHOR",
                 role="CLOSING",
                 origin="template",
                 verified_by="code",
@@ -355,19 +344,6 @@ def test_normalize_covers_opening_segments_and_closing():
     assert "이천이십육년 구월 이십구일" in normalized.opening[0].text
     assert "이십 점 칠 퍼센트" in normalized.segments[0].turns[0].text
     assert normalized.closing[0].text == "오늘 준비한 소식은 여기까지입니다."
-
-
-def test_parts_keep_the_verified_original():
-    """검증 기록이 가리키는 문자열은 원문이어야 한다.
-
-    사람이 검토 화면에서 무엇이 판정됐는지 볼 수 있어야 하고, J1·J2 통과 기록도
-    그쪽을 가리킨다. 읽기용 변환은 `text` 에만 한다.
-    """
-    normalized = p5.normalize(script_of())
-    intro = normalized.segments[0].turns[0]
-    assert intro.parts.headline.text == "20.7%가 배분됩니다."
-    assert "이십 점 칠" in intro.text
-    assert intro.parts.headline.verified_by == "J1"
 
 
 def test_normalize_does_not_touch_verification_marks():

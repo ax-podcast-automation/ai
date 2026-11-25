@@ -1,8 +1,8 @@
 """파이프라인 전체가 공유하는 기본 타입.
 
 `Origin` / `VerifiedBy` 두 필드가 검증 소관 전체를 정의한다.
-이 두 값이 없으면 J1과 J2가 같은 문장을 중복 판정하거나 (캘리브레이션 오염)
-아무것도 판정하지 않는다. p4_merge.md 5.4 참고.
+이 두 값이 없으면 같은 문장을 두 번 판정하거나 (캘리브레이션 오염)
+아무것도 판정하지 않는다.
 """
 
 from __future__ import annotations
@@ -10,31 +10,28 @@ from __future__ import annotations
 from typing import Literal
 
 # 이 텍스트를 만든 주체.
-#   template : 고정 문구 (오프닝/클로징) — 코드가 삽입
+#   P0       : 원문 문장 그대로 — L3 원문 발췌 (monologue_and_coverage.md §3-3)
+#   P3       : LLM 낭독 원고 — J1 이 판정
+#   template : 고정 문구 (오프닝/전환/클로징) — 코드가 삽입
 #   human    : 사람이 검토 화면에서 고침 — 재판정하지 않는다
-Origin = Literal["P0", "P1", "P2", "P3", "P4b", "template", "human"]
+Origin = Literal["P0", "P1", "P2", "P3", "template", "human"]
 
 # 이 텍스트를 통과시킨 주체. None 이면 아직 미검증.
-VerifiedBy = Literal["J1", "J2", "code", "human"] | None
+#   code : 고정 문구, 또는 원문 부분문자열 대조를 통과한 L3 발췌
+VerifiedBy = Literal["J1", "code", "human"] | None
 
-Speaker = Literal["ANCHOR", "REPORTER"]
+# 1인 낭독. 대담(ANCHOR/REPORTER)은 태그 `dialogue-v1` 에 있다.
+Speaker = Literal["ANNOUNCER"]
 
-# 참고 레퍼런스(라디오 뉴스 브리핑) 턴 역할 분류.
-#   LEAD_Q    첫 꼭지 도입 — 이전 꼭지가 없으므로 recap/bridge 없음
-#   BRIDGE_Q  2번째 꼭지 이후 도입 — recap/bridge/headline/question 4파트
-TurnRole = Literal[
-    "OPENING",
-    "LEAD_Q",
-    "BRIDGE_Q",
-    "FOLLOWUP_Q",
-    "ANSWER",
-    "CLOSING",
-]
+#   OPENING     방송국 고정 멘트 (config)
+#   TRANSITION  기사 사이 전환 멘트 — "첫 번째 소식입니다." (config 템플릿)
+#   NEWS        기사 문단. 꼭지의 첫 문단이 리드
+#   CLOSING     방송국 고정 멘트 (config)
+TurnRole = Literal["OPENING", "TRANSITION", "NEWS", "CLOSING"]
 
-# 꼭지 사이 관계. 인과(`때문에`, `~로 이어지면서`)는 의도적으로 없다.
-# 원문에 없는 연결 논리를 앵커가 창작하는 것을 막는다.
-# requirements_from_reference.md A-3 참고.
-BridgeRelation = Literal["shift", "contrast", "expand"]
+# 꼭지가 폴백 사다리의 어느 단계에서 나왔는가 (§3).
+#   L0 초안 통과 · L1 지적 문단만 재작성 · L2 걸린 문장 삭제 · L3 원문 발췌
+Level = Literal["L0", "L1", "L2", "L3"]
 
 # 팩트카드의 내용이 사실인가 의견인가. 귀속 필요 여부를 정한다.
 #

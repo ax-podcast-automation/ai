@@ -105,8 +105,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     if args.print_script:
         print()
         for turn in script.all_turns():
-            who = "앵커  " if turn.speaker == "ANCHOR" else "리포터"
-            print(f"{who} {turn.text}\n")
+            print(f"[{turn.turn_uid}] {turn.text}\n")
     return 0 if report.passed() else 1
 
 
