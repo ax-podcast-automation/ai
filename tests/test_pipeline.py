@@ -149,12 +149,134 @@ def test_meta_records_models_and_prompt_versions(workspace: Path):
     assert "p4b_model" not in meta["stage_versions"]
 
 
-def test_unconnected_stages_say_so(workspace: Path):
-    """다음 단계가 없다는 것을 조용히 넘기지 않는다."""
-    _, report, store = run(workspace)
-    assert not report.passed()
-    assert "아직 연결되지 않았습니다" in report.stopped_reason
-    assert store.exists("meta.json")
+# ── 끝까지 ────────────────────────────────────────────────────────────
+
+
+def test_three_real_articles_become_an_episode(workspace: Path):
+    script, report, _ = run(workspace)
+    assert report.passed(), report.summary()
+    assert len(script.segments) == 3
+    assert report.summary().startswith("기사 3/3건 (L0 3)")
+
+
+def test_announcer_is_the_only_speaker(workspace: Path):
+    script, _, _ = run(workspace)
+    assert {t.speaker for t in script.all_turns()} == {"ANNOUNCER"}
+
+
+def test_episode_reads_as_broadcast(workspace: Path):
+    """오프닝 → 첫 번째 / 다음 / 마지막 소식 → 클로징. 문구는 전부 config 다."""
+    script, _, _ = run(workspace)
+    transitions = [s.turns[0].text for s in script.segments]
+    assert transitions == ["첫 번째 소식입니다.", "다음 소식입니다.", "마지막 소식입니다."]
+    assert "이천이십육년 구월 이십구일 화요일" in script.opening[0].text, "날짜를 코드가 읽기까지 만든다"
+    assert script.closing[-1].text.startswith("지금까지 둥실둥실이었습니다")
+
+
+def test_everything_is_verified_or_template(workspace: Path):
+    """아무도 보지 않은 문장이 방송에 나가면 안 된다."""
+    script, _, _ = run(workspace)
+    assert script.unverified() == []
+    for turn in script.all_turns():
+        assert turn.verified_by in {"J1", "code"}, (turn.turn_uid, turn.verified_by)
+
+
+def test_every_article_reaches_the_episode_even_if_the_judge_always_objects(workspace: Path):
+    """에피소드 단위 불변식 — 심판이 전부 반대해도 3건이 원문 발췌로 방송에 나간다."""
+    from adversarial import AlwaysObjectingJudge
+
+    config = Config.load()
+    providers = StageProviders(
+        {**{st: f"rehearsal:r-{st}" for st in config.models}, "j1": AlwaysObjectingJudge()}
+    )
+    store = ArtifactStore(workspace / "runs", "r_objects")
+    script, report = run_episode(
+        manifest_of(3), config, store, providers=providers, root=workspace
+    )
+    assert report.passed(), report.summary()
+    assert report.summary().startswith("기사 3/3건 (L3 3)")
+    assert [s.level for s in script.segments] == ["L3", "L3", "L3"]
+    assert script.unverified() == []
+
+
+def test_numbers_are_normalized_for_tts(workspace: Path):
+    """P5a 를 거친 대본이 나와야 소리로 들어볼 수 있다."""
+    script, _, _ = run(workspace)
+    body = " ".join(t.text for t in script.all_turns())
+    assert "55년" not in body and "오십오년" in body
+    assert "%" not in body
+
+
+def test_episode_length_lands_near_the_target(workspace: Path):
+    """길이는 목표가 아니라 결과값이다. 2~3분 창 근처인지만 본다."""
+    _, report, _ = run(workspace)
+    assert 90 <= report.plan.seconds <= 240, report.plan.human_duration()
+
+
+def test_single_article_episode_works(workspace: Path):
+    """자료가 1건이어도 멈추지 않는다. 전환 멘트가 없다."""
+    script, report, _ = run(workspace, count=1)
+    assert report.passed()
+    assert len(script.segments) == 1
+    assert report.assemble_report.transitions == 0
+    assert all(t.role != "TRANSITION" for t in script.all_turns())
+
+
+# ── 아티팩트 ──────────────────────────────────────────────────────────
+
+
+def test_every_stage_leaves_an_artifact(workspace: Path):
+    """사람이 대본을 고친 뒤 P5부터 다시 돌릴 수 있어야 한다."""
+    _, _, store = run(workspace)
+    expected = [
+        ("manifest.json",),
+        store.articles("A01"),
+        store.facts("A01"),
+        ("p2", "selection", "A01.json"),
+        ("p2", "outline", "A01.json"),
+        ("p2", "coverage", "A01.json"),
+        store.script("A01"),
+        store.script_attempt("A01", 1),
+        store.script_checks("A01", 1),
+        store.j1_attempt("A01", 1),
+        store.merged(),
+        store.normalized(),
+        ("tts", "plan.json"),
+        ("meta.json",),
+    ]
+    for parts in expected:
+        assert store.exists(*parts), parts
+
+
+def test_meta_notes_carry_the_coverage_line(workspace: Path):
+    """설계안 §3-5 — 실행 끝 한 줄이 meta 에 남는다."""
+    _, _, store = run(workspace)
+    assert store.read_json("meta.json")["notes"].startswith("기사 3/3건 (L0 3)")
+
+
+# ── 오디오 ────────────────────────────────────────────────────────────
+
+
+def test_audio_is_not_rendered_by_default(workspace: Path):
+    """대본까지의 검증에 오디오 라이브러리가 필요해서는 안 된다."""
+    _, report, _ = run(workspace, count=1)
+    assert report.tts_result is None
+    assert report.plan is not None
+
+
+def test_audio_skip_reason_reaches_the_report(workspace: Path):
+    """두 시간을 기다린 끝에 파일이 없는 것을 알게 되면 안 된다."""
+    config = Config.load()
+    config.tts = {**config.tts, "voices": {"ANNOUNCER": "없는파일.mp3"}}
+    _, report, _ = run(workspace, count=1, config=config, with_audio=True)
+
+    assert report.tts_result is not None
+    assert not report.tts_result.rendered
+    assert report.tts_result.skipped_reason
+    assert report.tts_result.skipped_reason in report.summary()
+
+
+# ── 생성자와 심판 분리 ───────────────────────────────────────────────
 
 
 def test_generator_and_judge_must_differ(workspace: Path):

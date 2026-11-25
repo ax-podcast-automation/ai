@@ -72,6 +72,58 @@ class SalienceConfig:
 
 
 @dataclass
+class TransitionConfig:
+    """기사 사이 전환 멘트 (설계안 §2-2, D2). 1건이면 없음, 2건이면 first·last."""
+
+    first: str = "첫 번째 소식입니다."
+    middle: str = "다음 소식입니다."
+    last: str = "마지막 소식입니다."
+
+
+@dataclass
+class StationConfig:
+    """방송국 고정 멘트. 코드가 글자 그대로 넣는다 — LLM 이 만들지 않는다.
+
+    `{program}`·`{date}` 자리표시를 쓸 수 있다 (없어도 된다). 방송국 실제 멘트에는
+    아나운서 실명이 들어가므로 레포 밖 파일에 두고 `AX_STATION` 으로 읽는다 (계획 P7).
+    """
+
+    opening: list[str] = field(
+        default_factory=lambda: ["안녕하세요, {program}입니다. {date}, 오늘의 주요 소식을 전해드립니다."]
+    )
+    closing: list[str] = field(
+        default_factory=lambda: ["지금까지 {program}이었습니다. 들어주셔서 감사합니다."]
+    )
+    transitions: TransitionConfig = field(default_factory=TransitionConfig)
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any] | None) -> StationConfig:
+        raw = raw or {}
+        default = cls()
+
+        def lines(value: object, fallback: list[str]) -> list[str]:
+            if value is None:
+                return fallback
+            items = [value] if isinstance(value, str) else list(value)  # type: ignore[arg-type]
+            return [str(v).strip() for v in items if str(v).strip()]
+
+        return cls(
+            opening=lines(raw.get("opening"), default.opening),
+            closing=lines(raw.get("closing"), default.closing),
+            transitions=TransitionConfig(**(raw.get("transitions") or {})),
+        )
+
+
+def _station(raw: dict[str, Any]) -> StationConfig:
+    """`AX_STATION` 이 가리키는 파일이 있으면 그것을, 없으면 config 의 `station:` 을 쓴다."""
+    override = os.getenv("AX_STATION")
+    if override:
+        loaded = yaml.safe_load(Path(os.path.expanduser(override)).read_text(encoding="utf-8")) or {}
+        return StationConfig.from_dict(loaded.get("station", loaded))
+    return StationConfig.from_dict(raw.get("station"))
+
+
+@dataclass
 class Config:
     program_name: str = "둥실둥실"
     runs_dir: Path = Path("runs")
@@ -82,6 +134,7 @@ class Config:
     selection: SelectionConfig = field(default_factory=SelectionConfig)
     salience: SalienceConfig = field(default_factory=SalienceConfig)
     tts: dict[str, Any] = field(default_factory=dict)
+    station: StationConfig = field(default_factory=StationConfig)
 
     @classmethod
     def load(cls, path: Path | str | None = None) -> Config:
@@ -103,6 +156,7 @@ class Config:
             selection=SelectionConfig(**raw.get("selection", {})),
             salience=_salience_config(raw.get("salience", {})),
             tts=raw.get("tts", {}),
+            station=_station(raw),
         )
 
 

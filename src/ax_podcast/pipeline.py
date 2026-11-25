@@ -4,6 +4,7 @@
 그래야 단계 하나를 따로 다시 돌릴 수 있다.
 
     P0 → P1 → P2 → P3 → [코드검증] → J1 → (폴백 사다리) → P4 → P5 → TTS
+                                                   ↑ 기사마다         ↑ 에피소드
 
 폴백 사다리 (설계안 §3)
 -----------------------
@@ -16,7 +17,8 @@
     L3  원문 문장을 그대로 이어 붙인다 (stages/fallback.py)
     드롭  L3 도 불가 — 쓸 수 있는 본문 문장이 없을 때만
 
-낭독 전환 중이다 (docs/pipeline/monologue_impl_plan.md). 이 커밋에서는 사다리까지 돈다.
+조립은 전부 코드다 — 오프닝·전환·클로징은 config 의 방송국 멘트, 기사 문단은 한 글자도
+바꾸지 않는다 (P4 가 증명한다).
 
 모든 단계 출력이 디스크에 남는다
 ------------------------------
@@ -53,8 +55,11 @@ from .stages import p0_ingest as p0
 from .stages import p1_facts as p1
 from .stages import p2_outline as p2
 from .stages import p3_script as p3
+from .stages import p4_merge as p4
+from .stages import p5_normalize as p5
 from .text import budget
-from .tts import TTSPlan
+from .tts import TTSPlan, build_plan
+from .tts.qwen import voices_from_config
 
 #: 생성자와 심판이 같은 모델인지 확인할 짝. 같으면 검출률이 무의미해진다.
 DISTINCT_PAIRS = (("p3", "j1"),)
@@ -477,7 +482,9 @@ def produce_segments(
     """P0 부터 꼭지까지, 기사마다. 입력 N건 → 기록 N건."""
     loaded = [(a, None) for a in articles] if articles else load_articles(manifest, root=root)
     scorer = _scorer(config)
-    ceiling = budget.max_paragraphs_for_episode(len(loaded))
+    ceiling = budget.max_paragraphs_for_episode(
+        len(loaded), template_chars=template_chars(config, manifest)
+    )
 
     runs: list[ArticleRun] = []
     for index, (article, ingest_report) in enumerate(loaded, start=1):
@@ -494,6 +501,13 @@ def produce_segments(
         article_run.ingest_report = ingest_report
         runs.append(article_run)
     return runs
+
+
+def template_chars(config: Config, manifest: Manifest) -> int:
+    """방송국 오프닝·클로징의 실제 글자 수. 길수록 기사 몫이 준다 (설계안 §2-5)."""
+    station = config.station
+    texts = [*station.opening, *station.closing]
+    return sum(len(p4.fill(t, manifest.program_name, manifest.broadcast_date)) for t in texts)
 
 
 def run_episode(
@@ -516,7 +530,6 @@ def run_episode(
         voices_root: config 의 참조 음성 경로를 푸는 기준. 기본은 현재 디렉터리다.
         with_audio: True면 소리까지 만든다.
     """
-    _ = (voices_root, with_audio)
     providers = providers or StageProviders(config.models)
     report = RunReport(run_id=store.run_id, episode_id=manifest.episode_id)
     empty = EpisodeScript(episode_id=manifest.episode_id, run_id=store.run_id)
@@ -533,14 +546,86 @@ def run_episode(
     report.articles = produce_segments(
         manifest, config, store, providers=providers, articles=articles, root=root
     )
-    if not report.articles:
-        report.stopped_reason = "읽을 자료가 없습니다"
-        return empty, report
+    kept = report.kept
+    if not kept:
+        report.stopped_reason = "통과한 기사가 없습니다" if report.articles else "읽을 자료가 없습니다"
+        return _finish(empty, report, manifest, store, providers)
 
-    report.stopped_reason = "P4 이후는 아직 연결되지 않았습니다 (낭독 전환 4단계)"
+    # P4a — 사용자 순서. 드롭은 L3 까지 실패한 기사뿐이다.
+    merged, report.merge_report = p4.merge(
+        [a.article for a in kept if a.article],
+        [a.segment for a in kept if a.segment],
+        episode_id=manifest.episode_id,
+        run_id=store.run_id,
+        drop=[a.article_ref for a in report.dropped],
+    )
+    if not report.merge_report.passed():
+        report.stopped_reason = report.merge_report.findings[0].detail
+        return _finish(merged, report, manifest, store, providers)
+
+    # P4b — 오프닝 · 전환 · 클로징. 전부 config 의 고정 문구다.
+    assembled, report.assemble_report = p4.assemble(
+        merged, config.station, manifest.program_name, manifest.broadcast_date
+    )
+    store.write_model(assembled, *store.merged())
+    if not report.assemble_report.passed():
+        report.stopped_reason = report.assemble_report.fatal[0].detail
+        return _finish(assembled, report, manifest, store, providers)
+
+    # P5 — 전부 코드다. 읽기 변환은 text 에만 한다. 검증 기록은 P4 산출물에 남아 있다.
+    normalized = p5.normalize(assembled)
+    store.write_model(normalized, *store.normalized())
+
+    report.plan = build_plan(
+        normalized, voices_from_config(config.tts, root=voices_root or Path.cwd())
+    )
+    store.write_json(
+        {
+            "calls": report.plan.calls,
+            "chars": report.plan.chars,
+            "seconds": round(report.plan.seconds, 1),
+            "clips": [
+                {
+                    "id": c.clip_id,
+                    "speaker": c.speaker,
+                    "turns": c.turn_uids,
+                    "pause_ms": c.pause_ms,
+                }
+                for c in report.plan.clips
+            ],
+            "warnings": report.plan.warnings,
+        },
+        "tts",
+        "plan.json",
+    )
+
+    if with_audio:
+        from .tts.loudness import PEAK_CEILING_DB, TARGET_LUFS
+        from .tts.qwen import cloner_from_config, render
+
+        # 결과를 리포트에 담는다. 건너뛴 이유를 버리면 조용한 실패가 된다 —
+        # 두 시간을 기다린 끝에 파일이 없는 것을 알게 되는 종류의 사고다.
+        report.tts_result = render(
+            report.plan,
+            store.root,
+            cloner=cloner_from_config(config.tts),
+            target_lufs=float(config.tts.get("target_lufs", TARGET_LUFS)),
+            peak_ceiling_db=float(config.tts.get("peak_ceiling_db", PEAK_CEILING_DB)),
+        )
+    return _finish(normalized, report, manifest, store, providers)
+
+
+def _finish(
+    script: EpisodeScript,
+    report: RunReport,
+    manifest: Manifest,
+    store: ArtifactStore,
+    providers: StageProviders,
+) -> tuple[EpisodeScript, RunReport]:
+    """실행 끝 — meta 와 한 줄 기록 (설계안 §3-5)."""
     report.meta = _meta(manifest, store, report, providers)
     store.write_model(report.meta, "meta.json")
-    return empty, report
+    return script, report
 
 
 def _scorer(config: Config) -> SalienceScorer | None:
