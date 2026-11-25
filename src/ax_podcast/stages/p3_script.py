@@ -27,10 +27,13 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from .. import prompts
 from ..contracts import FactSet, Segment, Turn, Violation
+from ..providers import LLMProvider, LLMRequest
 from ..text import checks
 from ..text.autofix import autofix
 from ..text.dates import FORBIDDEN_RELATIVE, find_forbidden_relative
+from ..text.jsonish import parse_object
 
 #: 문단 길이 밴드(공백 포함). VOU 수기 데모 6문단이 169~239자였다. 리포트 기준이다.
 PARAGRAPH_BAND = (120, 260)
@@ -154,6 +157,135 @@ def opinion_rule(facts: FactSet) -> str:
         )
     speakers = sorted({c.speaker for c in opinions if c.speaker})
     return f"이 기사의 의견 카드 발화자: {', '.join(speakers)} — 의견은 반드시 발화자를 붙입니다"
+
+
+def render_plan(outline: dict) -> str:
+    """진행 계획. 문단마다 id 와 전할 카드. 첫 문단이 리드다."""
+    lines = []
+    for i, item in enumerate(outline["paragraphs"]):
+        head = f"{item['paragraph_id']}" + (" (리드)" if i == 0 else "")
+        lines.append(head)
+        lines.append("  전할 카드: " + ", ".join(item["fact_ids"]))
+        if item.get("focus"):
+            lines.append(f"  초점: {item['focus']}")
+    return "\n".join(lines)
+
+
+# ── 응답 → 문단 ───────────────────────────────────────────────────────
+
+
+def _text_of(raw: object) -> str:
+    if isinstance(raw, dict):
+        value = raw.get("text")
+        return value.strip() if isinstance(value, str) else ""
+    return ""
+
+
+def _fact_ids(raw: object, known: set[str], phantom: list[str]) -> list[str]:
+    out: list[str] = []
+    values = raw.get("fact_ids") if isinstance(raw, dict) else None
+    for fid in values if isinstance(values, list) else []:
+        if not isinstance(fid, str):
+            continue
+        if fid in known:
+            if fid not in out:
+                out.append(fid)
+        elif fid and fid not in phantom:
+            phantom.append(fid)
+    return out
+
+
+def paragraphs_by_id(payload: dict) -> dict[str, dict]:
+    """응답의 문단을 **id 로** 모은다. 위치로 맞추지 않는다.
+
+    대담판 재작성이 위치로 맞추다 고친 질문을 버렸다 — 실측 r_20261030T0124_a01e 에서
+    재작성 6회가 전부 그랬다 (설계안 §1 ②). id 가 없거나 같은 id 가 두 번 오면
+    처음 것만 쓴다.
+    """
+    raw = payload.get("paragraphs") if isinstance(payload, dict) else None
+    out: dict[str, dict] = {}
+    for item in raw if isinstance(raw, list) else []:
+        if isinstance(item, dict) and isinstance(item.get("id"), str):
+            out.setdefault(item["id"].strip(), item)
+    return out
+
+
+def build_segment(
+    payload: dict,
+    facts: FactSet,
+    outline: dict,
+    *,
+    order: int,
+) -> tuple[Segment, list[str], list[str]]:
+    """모델 응답을 Segment로. 계획의 문단 id 순서를 따른다.
+
+    응답에 없는 문단은 빈 문단(EMPTY_TEXT 로 걸린다), 계획에 없는 id 는 따로 모은다.
+
+    Returns:
+        (꼭지, 없는 카드 id, 계획에 없는 문단 id)
+    """
+    known = {c.fact_id for c in facts.cards}
+    phantom: list[str] = []
+    planned = [item["paragraph_id"] for item in outline["paragraphs"]]
+    given = paragraphs_by_id(payload)
+
+    turns = []
+    for pid in planned:
+        raw = given.get(pid, {})
+        turns.append(
+            Turn(
+                turn_uid=pid,
+                article_ref=facts.article_ref,
+                role="NEWS",
+                origin="P3",
+                text=_text_of(raw),
+                fact_ids=_fact_ids(raw, known, phantom),
+            )
+        )
+    stray = [pid for pid in given if pid not in planned]
+    segment = Segment(
+        segment_id=f"S{order:02d}",
+        article_ref=facts.article_ref,
+        order=order,
+        topic_label=outline.get("topic_label", ""),
+        topic_label_origin=outline.get("topic_label_origin", "llm_shortened"),
+        turns=turns,
+    )
+    return segment, phantom, stray
+
+
+def draft(
+    facts: FactSet,
+    outline: dict,
+    provider: LLMProvider,
+    *,
+    order: int = 1,
+    prompt_name: str = "p3_mono",
+) -> tuple[Segment, ScriptReport]:
+    """낭독 원고 초안(L0). 팩트카드와 진행 계획만 본다."""
+    cards = render_cards(facts)
+    planned = len(outline["paragraphs"])
+    prompt = prompts.render(
+        prompt_name,
+        paragraphs=planned,
+        article_ref=facts.article_ref,
+        cards=cards,
+        plan=render_plan(outline),
+        opinion_rule=opinion_rule(facts),
+    )
+    # 카드 블록을 프리픽스로 둔다. 문단 재작성 때 같은 블록을 다시 보내므로 캐시가 걸린다.
+    response = provider.complete(
+        LLMRequest(prompt=prompt, cache_prefix=cards, json_mode=True, max_tokens=8192)
+    )
+    segment, phantom, stray = build_segment(
+        parse_object(response.text), facts, outline, order=order
+    )
+    segment, fixes = apply_autofix(segment)
+    report = verify(segment, facts, phantom=phantom, phantom_paragraphs=stray, planned=planned)
+    report.findings.extend(fixes)
+    report.model = response.model
+    report.prompt_digest = prompts.digest(prompt_name)
+    return segment, report
 
 
 # ── 자동 수정 ──────────────────────────────────────────────────────────

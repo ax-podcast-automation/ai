@@ -5,7 +5,7 @@
 
     P0 → P1 → P2 → P3 → [코드검증] → J1 → (폴백 사다리) → P4 → P5 → TTS
 
-낭독 전환 중이다 (docs/pipeline/monologue_impl_plan.md). 이 커밋에서는 P2 까지 돈다.
+낭독 전환 중이다 (docs/pipeline/monologue_impl_plan.md). 이 커밋에서는 J1(L0) 까지 돈다.
 
 모든 단계 출력이 디스크에 남는다
 ------------------------------
@@ -31,12 +31,14 @@ from .contracts import (
     Segment,
     StageVersions,
 )
+from .judges import j1_factuality as j1
 from .providers import StageProviders
 from .run.store import ArtifactStore
 from .salience import SalienceScorer
 from .stages import p0_ingest as p0
 from .stages import p1_facts as p1
 from .stages import p2_outline as p2
+from .stages import p3_script as p3
 from .text import budget
 from .tts import TTSPlan
 
@@ -171,13 +173,11 @@ def run_article(
     store: ArtifactStore,
     *,
     order: int,
-    is_lead: bool,
-    pairs_ceiling: int,
+    paragraphs_ceiling: int,
     scorer: SalienceScorer | None = None,
 ) -> ArticleRun:
-    """P1 → P2. 꼭지 생성은 다음 단계에서 다시 연결한다."""
+    """P1 → P2 → P3 → 코드 검사 → J1. 꼭지 하나가 완성되거나 드롭된다."""
     run = ArticleRun(article_ref=article.article_ref, article=article)
-    _ = (order, is_lead)
 
     # P1a — 점수를 매기기만 하고 문장을 버리지 않는다.
     article, run.salience_report = p1.score_salience(article, config.salience, scorer=scorer)
@@ -193,12 +193,12 @@ def run_article(
         return run
 
     # P2a — 압축이 기본 상황이다. 실기사 전부가 꼭지 예산보다 길다.
-    wanted = budget.pairs_for_facts(len(facts))
-    pairs = max(config.length.min_pairs, min(wanted, pairs_ceiling))
-    selected, run.selection_report = p2.select(facts, article, pairs, config.selection)
+    wanted = budget.paragraphs_for_facts(len(facts))
+    paragraphs = max(config.length.min_paragraphs, min(wanted, paragraphs_ceiling))
+    selected, run.selection_report = p2.select(facts, article, paragraphs, config.selection)
     run.selected = selected
     store.write_json(
-        {"selected": [c.fact_id for c in selected.cards], "pairs": pairs},
+        {"selected": [c.fact_id for c in selected.cards], "paragraphs": paragraphs},
         "p2",
         "selection",
         f"{article.article_ref}.json",
@@ -207,14 +207,76 @@ def run_article(
     # P2b
     outline, run.outline_report = p2.outline(
         selected,
-        pairs,
+        paragraphs,
         providers.for_stage("p2b"),
         title=article.title,
         subheadings=getattr(run.ingest_report, "subheadings", None) or [],
     )
     run.outline = outline
     store.write_json(outline, "p2", "outline", f"{article.article_ref}.json")
+
+    # P3 → 코드 검사 → J1 (L0). 실패 처리는 4단계에서 폴백 사다리로 바뀐다.
+    ref = article.article_ref
+    run.attempts = 1
+    segment, script_report = p3.draft(selected, outline, providers.for_stage("p3"), order=order)
+    run.script_reports.append(script_report)
+    store.write_model(segment, *store.script_attempt(ref, 1))
+    store.write_json(_findings_json(script_report), *store.script_checks(ref, 1))
+    if not script_report.passed():
+        codes = ", ".join(sorted({f.code for f in script_report.hard}))
+        run.dropped_reason = f"코드 검사 ({codes})"
+        return run
+
+    verdict, j1_report = j1.judge_article(
+        selected, segment, providers.for_stage("j1"), gates=config.gates, retry=config.retry
+    )
+    run.j1_reports.append(j1_report)
+    store.write_model(verdict, *store.j1_attempt(ref, 1))
+    if not j1_report.passed():
+        codes = ", ".join(sorted({v.question_id for v in j1.violations_from(verdict)}))
+        run.dropped_reason = f"J1 ({codes})"
+        return run
+
+    run.segment = j1.mark_verified(segment, j1_report).model_copy(update={"level": "L0"})
+    store.write_model(run.segment, *store.script(ref))
+    _record_coverage(run, facts, store)
     return run
+
+
+def _record_coverage(run: ArticleRun, facts: FactSet, store: ArtifactStore) -> None:
+    """P2c — 카드→대본 방향. J1은 이 누락을 볼 수 없다."""
+    if run.selected is None or run.segment is None:
+        return
+    run.coverage = p2.coverage(run.selected, run.segment, all_cards=facts)
+    store.write_json(
+        {
+            "recall": run.coverage.recall,
+            "missing": run.coverage.missing,
+            "phantom": run.coverage.phantom,
+            "dropped_by_selection": run.coverage.dropped_by_selection,
+        },
+        "p2",
+        "coverage",
+        f"{run.article_ref}.json",
+    )
+
+
+def _findings_json(report: object) -> dict:
+    """검사 결과를 아티팩트로 남긴다. 폴백으로 간 꼭지는 왜 갔는지 이 파일이 말해준다."""
+
+    def rows(findings):
+        return [
+            {"code": f.code, "turn_uid": f.turn_uid, "detail": f.detail, "span": f.span}
+            for f in findings
+        ]
+
+    return {
+        "article_ref": report.article_ref,
+        "attempt": report.attempt,
+        "passed": report.passed(),
+        "hard": rows(report.hard),
+        "soft": rows(report.soft),
+    }
 
 
 # ── 에피소드 ──────────────────────────────────────────────────────────
@@ -232,7 +294,7 @@ def produce_segments(
     """P0 부터 꼭지까지, 기사마다. 입력 N건 → 기록 N건."""
     loaded = [(a, None) for a in articles] if articles else load_articles(manifest, root=root)
     scorer = _scorer(config)
-    ceiling = budget.max_pairs_for_episode(len(loaded))
+    ceiling = budget.max_paragraphs_for_episode(len(loaded))
 
     runs: list[ArticleRun] = []
     for index, (article, ingest_report) in enumerate(loaded, start=1):
@@ -243,8 +305,7 @@ def produce_segments(
             providers,
             store,
             order=index,
-            is_lead=index == 1,
-            pairs_ceiling=ceiling,
+            paragraphs_ceiling=ceiling,
             scorer=scorer,
         )
         article_run.ingest_report = ingest_report
@@ -293,7 +354,7 @@ def run_episode(
         report.stopped_reason = "읽을 자료가 없습니다"
         return empty, report
 
-    report.stopped_reason = "P3 이후는 아직 연결되지 않았습니다 (낭독 전환 2단계)"
+    report.stopped_reason = "P4 이후는 아직 연결되지 않았습니다 (낭독 전환 3단계)"
     report.meta = _meta(manifest, store, report, providers)
     store.write_model(report.meta, "meta.json")
     return empty, report

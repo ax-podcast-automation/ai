@@ -16,15 +16,18 @@ DEFAULT_CONFIG = Path(__file__).resolve().parent / "presets" / "default.yaml"
 
 @dataclass
 class LengthConfig:
-    target_seconds: tuple[int, int] = (420, 600)
-    min_pairs: int = 2
-    max_pairs: int = 4
-    facts_per_pair: float = 2.0
+    """방송국 요구 2~3분, 기사 2~4건 (설계안 §2-5)."""
+
+    target_seconds: tuple[int, int] = (150, 210)
+    min_paragraphs: int = 1
+    max_paragraphs: int = 3
+    facts_per_paragraph: float = 2.0
 
 
 @dataclass
 class RetryConfig:
-    j1_rewrite: int = 3
+    #: L1 — 지적된 문단만 다시 쓰는 횟수 (설계안 §3-1).
+    paragraph_fix: int = 2
     abstain_resample: int = 3
 
 
@@ -90,10 +93,10 @@ class Config:
             runs_dir=Path(raw.get("runs_dir", "runs")),
             models=raw.get("models", {}),
             length=LengthConfig(
-                target_seconds=tuple(length.get("target_seconds", (420, 600))),  # type: ignore[arg-type]
-                min_pairs=length.get("min_pairs", 2),
-                max_pairs=length.get("max_pairs", 4),
-                facts_per_pair=length.get("facts_per_pair", 2.0),
+                target_seconds=tuple(length.get("target_seconds", (150, 210))),  # type: ignore[arg-type]
+                min_paragraphs=length.get("min_paragraphs", 1),
+                max_paragraphs=length.get("max_paragraphs", 3),
+                facts_per_paragraph=length.get("facts_per_paragraph", 2.0),
             ),
             retry=RetryConfig(**raw.get("retry", {})),
             gates=GateConfig(**raw.get("gates", {})),

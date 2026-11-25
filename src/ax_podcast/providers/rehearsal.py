@@ -30,6 +30,8 @@ from .base import LLMRequest, LLMResponse
 MARKERS = (
     ("p1", "팩트카드를 만듭니다"),
     ("p2b", "진행 순서를 설계합니다"),
+    ("p3_mono_fix", "지적된 문단을 고칩니다"),
+    ("p3_mono", "낭독 원고를 씁니다"),
     ("j1", "검증 대상"),
     ("p5b", "소리 나는 대로"),
 )
@@ -37,6 +39,10 @@ MARKERS = (
 UNIT_LINE = re.compile(r"^\[([A-Z]\d{2,}\.U\d{3,})\]\s*(.+)$", re.MULTILINE)
 CARD_HEAD = re.compile(r"^\[([A-Z]\d{2,}\.F\d{2,})\]\s*\((FACT|OPINION)\)(.*)$", re.MULTILINE)
 PAIR_COUNT = re.compile(r"정확히\s*(\d+)개를 만드십시오")
+#: P3 진행 계획의 한 문단: `A01.P01 (리드)` 다음 줄 `  전할 카드: …`
+PLAN_PARAGRAPH = re.compile(r"^([A-Z]\d{2,}\.P\d{2,})[^\n]*\n\s+전할 카드:\s*(.+)$", re.MULTILINE)
+#: 문단 재작성 프롬프트의 고칠 문단: `[고칠 문단 A01.P02] 카드: …`
+FIX_TARGET = re.compile(r"^\[고칠 문단 ([A-Z]\d{2,}\.P\d{2,})\]\s*카드:\s*(.*)$", re.MULTILINE)
 TITLE = re.compile(r"^제목:\s*(.+)$", re.MULTILINE)
 
 #: 카드를 몇 장까지 만들 것인가. 실제 P1은 기사 길이에 따라 더 만든다.
@@ -84,26 +90,44 @@ class RehearsalProvider:
         return _json({"cards": cards})
 
     def _p2b(self, prompt: str) -> str:
+        """카드를 순서대로 문단에 나눈다. 앞 문단부터 채운다 — 첫 문단이 리드다."""
         fact_ids = [m[0] for m in CARD_HEAD.findall(prompt)]
-        pairs = int(match[1]) if (match := PAIR_COUNT.search(prompt)) else 2
-        beats = []
-        for index in range(pairs):
-            chunk = fact_ids[index::pairs] or fact_ids[:1]
-            beats.append(
-                {
-                    "beat_id": f"B{index + 1:02d}",
-                    "fact_ids": chunk,
-                    "asks_about": chunk[:1],
-                    "focus": "",
-                }
+        count = int(match[1]) if (match := PAIR_COUNT.search(prompt)) else 2
+        count = max(1, min(count, len(fact_ids) or 1))
+        size, extra = divmod(len(fact_ids), count)
+        paragraphs, start = [], 0
+        for index in range(count):
+            end = start + size + (1 if index < extra else 0)
+            paragraphs.append(
+                {"paragraph_id": f"P{index + 1:02d}", "fact_ids": fact_ids[start:end], "focus": ""}
             )
-        return _json(
-            {
-                "topic_label": _label_from_title(prompt),
-                "intro": {"fact_ids": fact_ids[:1], "focus": ""},
-                "beats": beats,
-            }
-        )
+            start = end
+        return _json({"topic_label": _label_from_title(prompt), "paragraphs": paragraphs})
+
+    def _p3_mono(self, prompt: str) -> str:
+        """계획의 카드 문장을 그대로 이어 붙여 문단을 만든다.
+
+        방송체 변환을 하지 않는다 — 리허설이 할 수 있는 일이 아니고, 그걸 하는 척하면
+        P3 품질을 평가했다고 착각하게 된다. 숫자·단위는 원문 그대로 남으므로
+        P5a 검증에는 오히려 이쪽이 낫다.
+        """
+        texts = _card_texts(prompt)
+        paragraphs = []
+        for pid, ids_line in PLAN_PARAGRAPH.findall(prompt):
+            ids = _ids_in(ids_line)
+            body = " ".join(texts.get(fid, "") for fid in ids).strip()
+            paragraphs.append({"id": pid, "text": body, "fact_ids": ids})
+        return _json({"paragraphs": paragraphs})
+
+    def _p3_mono_fix(self, prompt: str) -> str:
+        """지적된 문단을 카드 문장으로 다시 만든다. 리허설에서는 초안과 같은 방식이다."""
+        texts = _card_texts(prompt)
+        paragraphs = []
+        for pid, ids_line in FIX_TARGET.findall(prompt):
+            ids = _ids_in(ids_line)
+            body = " ".join(texts.get(fid, "") for fid in ids).strip()
+            paragraphs.append({"id": pid, "text": body, "fact_ids": ids})
+        return _json({"paragraphs": paragraphs})
 
     def _j1(self, prompt: str) -> str:
         _ = prompt

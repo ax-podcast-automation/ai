@@ -13,14 +13,19 @@
 
 from __future__ import annotations
 
+import json
+
 from ax_podcast.contracts import FactCard, FactSet, Segment, Turn, Violation
+from ax_podcast.providers.fake import FakeProvider
 from ax_podcast.stages.p3_script import (
     HARD_CODES,
     INSTRUCTIONS,
     _speaker_present,
     apply_autofix,
+    draft,
     opinion_rule,
     render_cards,
+    render_plan,
     verify,
 )
 
@@ -237,3 +242,123 @@ def test_speaker_detection_is_not_loose():
     """`한 상황입니` 가 `한국…` 의 축약형으로 잡히면 귀속 없는 문장이 통과한다."""
     assert not _speaker_present("한국대학교육협의회 관계자", "필요한 상황입니다")
     assert _speaker_present(SPEAKER, "황 사무총장은 강조했습니다")
+
+
+# ── 초안 (L0) ─────────────────────────────────────────────────────────
+
+
+def plan_of(count: int = 2) -> dict:
+    items = [
+        {"paragraph_id": "A01.P01", "fact_ids": ["A01.F01", "A01.F02"], "focus": "폐지"},
+        {"paragraph_id": "A01.P02", "fact_ids": ["A01.F03"], "focus": "의견"},
+        {"paragraph_id": "A01.P03", "fact_ids": [], "focus": ""},
+    ][:count]
+    return {
+        "article_ref": "A01",
+        "paragraph_count": count,
+        "paragraphs": items,
+        "topic_label": "교육교부금",
+        "topic_label_origin": "llm_shortened",
+    }
+
+
+SECOND = f"{SPEAKER}은 '{QUOTE}'고 설명했습니다. 이번 개편에 대한 대학 쪽의 요구입니다."
+
+
+def response_of(*items: tuple[str, str, list[str]]) -> str:
+    return json.dumps(
+        {"paragraphs": [{"id": i, "text": t, "fact_ids": f} for i, t, f in items]},
+        ensure_ascii=False,
+    )
+
+
+def run(response: str, *, count: int = 2):
+    provider = FakeProvider(model="fake-p3", response=response)
+    segment, report = draft(facts_of(), plan_of(count), provider)
+    return segment, report, provider
+
+
+def test_paragraph_ids_come_from_the_plan():
+    segment, report, _ = run(
+        response_of(("A01.P01", LEAD, ["A01.F01"]), ("A01.P02", SECOND, ["A01.F03"]))
+    )
+    assert [t.turn_uid for t in segment.turns] == ["A01.P01", "A01.P02"]
+    assert report.passed(), report.summary()
+
+
+def test_paragraphs_are_matched_by_id_not_position():
+    """대담판 재작성은 위치로 맞추다 고친 질문을 버렸다 (설계안 §1 ②). 순서가 바뀌어도 같아야 한다."""
+    forward, _, _ = run(
+        response_of(("A01.P01", LEAD, ["A01.F01"]), ("A01.P02", SECOND, ["A01.F03"]))
+    )
+    backward, _, _ = run(
+        response_of(("A01.P02", SECOND, ["A01.F03"]), ("A01.P01", LEAD, ["A01.F01"]))
+    )
+    assert forward == backward
+
+
+def test_missing_paragraph_is_empty_text():
+    segment, report, _ = run(response_of(("A01.P01", LEAD, ["A01.F01"])))
+    assert segment.turns[1].text == ""
+    assert ("EMPTY_TEXT", "A01.P02") in {(f.code, f.turn_uid) for f in report.hard}
+
+
+def test_unknown_paragraph_id_is_phantom():
+    segment, report, _ = run(
+        response_of(
+            ("A01.P01", LEAD, ["A01.F01"]),
+            ("A01.P02", SECOND, ["A01.F03"]),
+            ("A01.P09", "계획에 없는 문단입니다.", []),
+        )
+    )
+    assert "PHANTOM_PARAGRAPH" in {f.code for f in report.hard}
+    assert [t.turn_uid for t in segment.turns] == ["A01.P01", "A01.P02"]
+
+
+def test_phantom_fact_id_in_a_response_is_hard():
+    _, report, _ = run(
+        response_of(("A01.P01", LEAD, ["A01.F01", "A01.F99"]), ("A01.P02", SECOND, ["A01.F03"]))
+    )
+    assert "PHANTOM_FACT_ID" in {f.code for f in report.hard}
+
+
+def test_unparseable_response_raises_for_the_ladder():
+    """파싱 실패는 예외로 올라간다 — 사다리가 받아서 L3 로 보낸다 (계획 P6)."""
+    import pytest
+
+    with pytest.raises(ValueError):
+        run("이건 JSON 이 아닙니다")
+
+
+def test_origin_is_p3_so_j1_knows_its_scope():
+    segment, _, _ = run(
+        response_of(("A01.P01", LEAD, ["A01.F01"]), ("A01.P02", SECOND, ["A01.F03"]))
+    )
+    assert {(t.origin, t.verified_by, t.role, t.speaker) for t in segment.turns} == {
+        ("P3", None, "NEWS", "ANNOUNCER")
+    }
+
+
+def test_prompt_does_not_contain_the_article_body():
+    """원문을 주면 세상 지식으로 카드 밖을 채우고, 그 경로는 검증되지 않는다."""
+    _, _, provider = run(response_of(("A01.P01", LEAD, ["A01.F01"])))
+    whole = provider.calls[0].prompt + (provider.calls[0].cache_prefix or "")
+    assert "A01.U001" not in whole
+
+
+def test_cards_are_the_cache_prefix():
+    """문단 재작성(L1)이 같은 블록을 다시 보낸다. 프리픽스여야 캐시가 걸린다."""
+    _, _, provider = run(response_of(("A01.P01", LEAD, ["A01.F01"])))
+    assert provider.calls[0].cache_prefix == render_cards(facts_of())
+
+
+def test_plan_marks_the_lead_paragraph():
+    plan = render_plan(plan_of(2))
+    assert "A01.P01 (리드)" in plan
+    assert "A01.P02 (리드)" not in plan
+
+
+def test_report_records_model_and_prompt_version():
+    _, report, _ = run(response_of(("A01.P01", LEAD, ["A01.F01"])))
+    assert report.model == "fake-p3"
+    assert report.prompt_digest

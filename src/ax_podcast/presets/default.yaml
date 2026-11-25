@@ -48,16 +48,17 @@ models:
   j1: anthropic:claude-opus-5
 
 # 길이 예산. 목표가 아니라 리포트 기준이다.
-# 팩트카드 수가 꼭지당 Q&A 쌍 수를 정하고, 총 길이는 그 결과값이다.
+# 팩트카드 수가 기사당 문단 수를 정하고, 총 길이는 그 결과값이다.
+# 방송국 요구 2~3분, 기사 2~4건. 기사가 많으면 기사당 문단을 줄인다 — 버리지 않는다.
 length:
-  target_seconds: [420, 600] # 7 ~ 10분
-  min_pairs: 2
-  max_pairs: 4
-  facts_per_pair: 2.0
+  target_seconds: [150, 210]
+  min_paragraphs: 1
+  max_paragraphs: 3
+  facts_per_paragraph: 2.0
 
 # 재시도 한도.
 retry:
-  j1_rewrite: 3 # 초과하면 사람 검토 큐
+  paragraph_fix: 2 # L1 — 지적된 문단만 다시 쓴다. 넘기면 L2(문장 삭제) → L3(원문 발췌)
   abstain_resample: 3
 
 # P2a 선택. 실기사 4건이 전부 꼭지 예산보다 길어 압축이 기본 상황이다.

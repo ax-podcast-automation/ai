@@ -109,13 +109,44 @@ def test_missing_sources_stops_without_crashing(workspace: Path):
 # ── 지금 연결된 범위 ───────────────────────────────────────────────────
 
 
-def test_every_article_reaches_p2(workspace: Path):
-    """입력 N건 → 기록 N건. 아웃라인까지 아티팩트가 떨어진다."""
+def test_three_real_articles_get_a_segment_each(workspace: Path):
+    """입력 N건 → 꼭지 N건. 리허설은 카드 문장을 그대로 쓰므로 전부 초안(L0)에서 통과한다."""
     _, report, store = run(workspace)
     assert [a.article_ref for a in report.articles] == ["A01", "A02", "A03"]
+    assert [a.level for a in report.articles] == ["L0", "L0", "L0"]
     for ref in ("A01", "A02", "A03"):
         assert store.exists("p2", "outline", f"{ref}.json")
-        assert store.exists(*store.facts(ref))
+        assert store.exists(*store.script(ref))
+        assert store.exists("p2", "coverage", f"{ref}.json")
+
+
+def test_every_paragraph_is_judged_and_marked(workspace: Path):
+    """J1 을 통과한 문단에만 표시가 붙는다. 조립 뒤 미검증 문단이 없어야 한다는 검사의 근거다."""
+    _, report, _ = run(workspace)
+    for article in report.kept:
+        assert {t.verified_by for t in article.segment.turns} == {"J1"}
+
+
+def test_j1_attempts_are_kept_per_attempt(workspace: Path):
+    """j1/{ref}/attempt_{n}.json 이 캘리브레이션 라벨링 대상이다."""
+    _, _, store = run(workspace)
+    assert store.exists(*store.j1_attempt("A01", 1))
+
+
+def test_check_findings_are_written_for_every_attempt(workspace: Path):
+    """폴백으로 간 꼭지는 왜 갔는지 이 파일이 말해준다."""
+    _, _, store = run(workspace)
+    findings = store.read_json(*store.script_checks("A01", 1))
+    assert findings["passed"] is True
+    assert {"hard", "soft"} <= set(findings)
+
+
+def test_meta_records_models_and_prompt_versions(workspace: Path):
+    _, report, store = run(workspace)
+    meta = store.read_json("meta.json")
+    hashes = meta["stage_versions"]["prompt_hashes"]
+    assert {"p1", "p2b", "p3", "j1"} <= set(hashes)
+    assert "p4b_model" not in meta["stage_versions"]
 
 
 def test_unconnected_stages_say_so(workspace: Path):

@@ -2,12 +2,12 @@ gates:
   asymmetric_resample: false
   intro_strict: true
 length:
-  facts_per_pair: 2.0
-  max_pairs: 4
-  min_pairs: 2
+  facts_per_paragraph: 2.0
+  max_paragraphs: 3
+  min_paragraphs: 1
   target_seconds:
-  - 420
-  - 600
+  - 150
+  - 210
 # Anthropic 키 없이 돌릴 때 쓴다. 심판을 같은 벤더로 두는 것은 차선이다 —
 # default.yaml 이 j1 을 Anthropic 으로 두는 이유는 생성자와 심판을 **벤더까지**
 # 분리하기 위해서다. 여기서는 모델 계열을 갈라(pro ↔ flash) 최소 조건만 지킨다.
@@ -24,7 +24,7 @@ models:
 program_name: 둥실둥실
 retry:
   abstain_resample: 3
-  j1_rewrite: 3
+  paragraph_fix: 2
 runs_dir: runs
 salience:
   checkpoint: null

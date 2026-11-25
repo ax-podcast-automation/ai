@@ -26,14 +26,14 @@ def cmd_estimate(args: argparse.Namespace) -> int:
         print(f"에피소드 예상: {plan.human_duration()}  ({plan.chars:,}자)")
         for s in plan.segments:
             print(
-                f"  {s.article_ref}  팩트 {s.fact_count:2d}장 → Q&A {s.pairs}쌍"
+                f"  {s.article_ref}  팩트 {s.fact_count:2d}장 → {s.paragraphs}문단"
                 f"  {s.chars:,}자  {round(s.seconds)}초"
             )
         if msg := plan.advice():
             print(f"\n  ⚠ {msg}")
     else:
         lo, hi = budget.estimate_before_p1(args.sources)
-        print(f"자료 {args.sources}건 → 예상 {round(lo / 60)}~{round(hi / 60)}분")
+        print(f"자료 {args.sources}건 → 예상 {round(lo)}~{round(hi)}초")
     return 0
 
 
