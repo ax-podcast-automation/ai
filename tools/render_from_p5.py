@@ -68,7 +68,7 @@ def main() -> int:
 
     script = EpisodeScript.model_validate_json(args.normalized.read_text(encoding="utf-8"))
     voices = voices_from_config(tts, root=args.voices_root)
-    plan = build_plan(script, voices)
+    plan = build_plan(script, voices, pause_ms=tts.get("pause_ms"))
 
     out_dir = args.runs_dir / args.run_id
     out_dir.mkdir(parents=True, exist_ok=True)

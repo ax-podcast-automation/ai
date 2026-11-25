@@ -54,7 +54,11 @@ pytest                            # 2026-11-26 기준 583 passed
 | `tests/test_p3_script.py`, `tests/test_p4_merge.py` | 대담 케이스 빠짐, 낭독 케이스로 다시 씀 |
 | `tests/test_p2_outline.py`, `tests/test_pipeline.py`, `tests/test_contracts.py` | 질문 축·브릿지·화자 관련 케이스만 빠짐 |
 
-정확한 목록은 main 의 2단계 커밋 diff 가 정본이다.
+### 툴
+
+`tools/build_manual_episode.py` (수기 대담 대본 → P5 산출물), `tools/ab_render.sbatch` (대담 A/B 렌더).
+
+정확한 목록은 `git diff dialogue-v1 83c349d` (2단계 커밋)가 정본이다.
 
 ---
 

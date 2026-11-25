@@ -45,18 +45,17 @@ tts:
   ref_channels: 1
   ref_sample_rate: 16000
   ref_texts:
-    ANCHOR: >-
+    ANNOUNCER: >-
       우선 당시 기사 작성 과정에 있던 관련 담당자들은 업무에서 배제했고 이 시기에
       다른 기사에 문제가 없는지도 검증에 들어갔습니다 왜곡된 보도를 하게 된 점
       시청자 여러분께 사과드립니다 저희 제이티비씨는 언론 본연의 사명을 지키기
       위해 최선의 노력을 다하겠습니다
-    REPORTER: >-
-      재판에 넘겨졌습니다 황정음 측은 재판 과정에서 공소사실을 모두 인정했습니다
-      가지급금 형태로 꺼내 썼던 회삿돈을 지난 오월 삼십일과 유월 오일 두 차례 걸쳐
-      모두 변제했다고 밝혔습니다 검찰은 정상관계를 참작해 형을 정했다고 밝혔습니다
   target_lufs: -19.0
-  turn_pause_ms: 800
+  pause_ms:
+    after_opening: 900
+    within_article: 500
+    between_articles: 1000
+    before_closing: 1000
   voices:
-    ANCHOR: refs/anchor.wav
-    REPORTER: refs/reporter.wav
+    ANNOUNCER: refs/anchor.wav
   x_vector_only_mode: false

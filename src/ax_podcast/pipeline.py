@@ -577,7 +577,9 @@ def run_episode(
     store.write_model(normalized, *store.normalized())
 
     report.plan = build_plan(
-        normalized, voices_from_config(config.tts, root=voices_root or Path.cwd())
+        normalized,
+        voices_from_config(config.tts, root=voices_root or Path.cwd()),
+        pause_ms=config.tts.get("pause_ms"),
     )
     store.write_json(
         {
@@ -588,6 +590,8 @@ def run_episode(
                 {
                     "id": c.clip_id,
                     "speaker": c.speaker,
+                    "kind": c.kind,
+                    "article": c.article_ref,
                     "turns": c.turn_uids,
                     "pause_ms": c.pause_ms,
                 }

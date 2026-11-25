@@ -264,6 +264,40 @@ def test_audio_is_not_rendered_by_default(workspace: Path):
     assert report.plan is not None
 
 
+def test_tts_plan_is_paragraph_based(workspace: Path):
+    """오프닝 1 + 문단마다 1 + 클로징 1. 전환 멘트는 첫 문단 클립에 붙는다."""
+    script, report, _ = run(workspace)
+    paragraphs = sum(len(s.paragraphs) for s in script.segments)
+    assert report.plan.calls == 1 + paragraphs + 1
+    assert report.plan.clips[1].text.startswith("첫 번째 소식입니다.")
+    assert report.plan.clips[-1].pause_ms == 0, "끝나고 숨 쉬지 않는다"
+
+
+def test_voices_root_is_separate_from_the_manifest_root(workspace: Path):
+    """본문은 사용자 데이터이고 참조 음성은 레포 자산이다.
+
+    하나로 묶으면 자료를 어디에 두느냐에 따라 음성이 사라진다 — 실제로 그렇게 됐다.
+    `refs/*.wav` 는 gitignore 대상이라 없는 환경에서는 건너뛴다.
+    """
+    repo = Path(__file__).resolve().parent.parent
+    config = Config.load()
+    voice = repo / config.tts["voices"]["ANNOUNCER"]
+    if not voice.exists():
+        pytest.skip(f"참조 음성이 없습니다: {voice} (gitignore)")
+    store = ArtifactStore(workspace / "runs", "r_voices")
+    _, report = run_episode(
+        manifest_of(1),
+        config,
+        store,
+        providers=rehearsal(config),
+        root=workspace,
+        voices_root=repo,
+    )
+    assert not any("참조 음성" in w for w in report.plan.warnings), report.plan.warnings
+    for path in report.plan.voices.values():
+        assert Path(path).exists(), path
+
+
 def test_audio_skip_reason_reaches_the_report(workspace: Path):
     """두 시간을 기다린 끝에 파일이 없는 것을 알게 되면 안 된다."""
     config = Config.load()

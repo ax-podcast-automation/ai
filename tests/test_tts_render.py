@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from ax_podcast.contracts import EpisodeScript, Segment, Turn
-from ax_podcast.tts import TURN_PAUSE_MS, build_plan
+from ax_podcast.tts import PAUSE_MS, build_plan
 from ax_podcast.tts.qwen import QwenVoiceCloner, render
 
 np = pytest.importorskip("numpy")
@@ -47,7 +47,7 @@ def reference(tmp_path: Path, name: str) -> str:
 
 
 def turn(uid: str, text: str) -> Turn:
-    return Turn(turn_uid=uid, role="NEWS", origin="P3", text=text)
+    return Turn(turn_uid=uid, article_ref="A01", role="NEWS", origin="P3", text=text)
 
 
 def script_of(*turns: Turn) -> EpisodeScript:
@@ -110,7 +110,7 @@ def test_pause_lands_between_clips_only(tmp_path: Path, voices: dict[str, str]):
 
     data, rate = sf.read(str(result.episode_path), dtype="float32")
     speech = 3 * CLIP_SECONDS
-    pauses = 2 * TURN_PAUSE_MS / 1000  # 마지막 클립 뒤에는 없다
+    pauses = 2 * PAUSE_MS["within_article"] / 1000  # 같은 기사 안. 마지막 클립 뒤에는 없다
     assert rate == RATE
     assert len(data) / rate == pytest.approx(speech + pauses, abs=0.05)
 
@@ -136,7 +136,7 @@ def test_silence_is_actually_quiet(tmp_path: Path, voices: dict[str, str]):
 
     speech = float(np.abs(data[int(rate * 0.1) : int(rate * 0.4)]).max())
     gap_start = int(rate * CLIP_SECONDS) + int(rate * 0.1)
-    silence = float(np.abs(data[gap_start : gap_start + int(rate * 0.5)]).max())
+    silence = float(np.abs(data[gap_start : gap_start + int(rate * 0.3)]).max())  # 묵음 500ms 안
 
     assert speech > 0.05, speech
     assert silence < speech / 10, (silence, speech)
@@ -159,7 +159,7 @@ def test_differing_clip_rates_are_resampled(tmp_path: Path, voices: dict[str, st
 
     result = render(paragraph_plan(voices), tmp_path, cloner=Drifting())
     data, rate = sf.read(str(result.episode_path), dtype="float32")
-    expected = 3 * CLIP_SECONDS + 2 * TURN_PAUSE_MS / 1000
+    expected = 3 * CLIP_SECONDS + 2 * PAUSE_MS["within_article"] / 1000
     assert len(data) / rate == pytest.approx(expected, abs=0.05)
 
 
