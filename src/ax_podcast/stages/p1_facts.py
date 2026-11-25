@@ -103,6 +103,8 @@ class ExtractionReport:
     invalid_cards: list[tuple[str, str]] = field(default_factory=list)
     #: 날짜가 아니라서 absolute_dates 에서 뺀 값. (본문 일부, 값) — 카드는 살린다.
     dropped_dates: list[tuple[str, str]] = field(default_factory=list)
+    #: 기사 시점의 예정·계획인데 방송일에는 이미 지난 카드. 뺐다. (본문 일부, 날짜)
+    stale_future: list[tuple[str, str]] = field(default_factory=list)
     #: 어느 모델·어느 프롬프트 버전의 출력인가. 캘리브레이션 라벨이 여기 묶인다.
     model: str | None = None
     prompt_digest: str | None = None
@@ -191,6 +193,47 @@ def verify(article: Article, facts: FactSet, broadcast_date: date) -> Extraction
         " ".join(c.speaker or "" for c in facts.cards), abbrev
     )
     return report
+
+
+#: 기사 시점에 앞으로의 일을 말하는 서술. `열린 경기`(과거 관형형)는 걸리지 않는다.
+FUTURE_TENSE = re.compile(
+    r"예정|계획|방침|앞두|펼친다|펼칠|열린다|열릴|치른다|치를|진행한다|진행될|개최한다|개최될"
+)
+
+
+#: 카드 문장 속 정확한 날짜와 연도. P1 은 날짜를 `2026년 11월 7일` 로 쓴다.
+_TEXT_FULL_DATE = re.compile(r"(\d{4})년\s*(\d{1,2})월\s*(\d{1,2})일")
+_TEXT_YEAR = re.compile(r"(\d{4})년")
+
+
+def drop_stale_future(facts: FactSet, broadcast: date) -> tuple[FactSet, list[tuple[str, str]]]:
+    """기사 시점의 예정·계획인데 그 날짜가 방송일보다 앞서면 카드를 뺀다.
+
+    실측(농구 플레이오프, 기사 11/4 · 방송 11/26): "다가오는 7일 성균관대를 상대로 펼칠
+    결승 진출전" 이 대본에서 "지난 7일 … 펼칩니다" 가 됐다. 날짜는 방송일 기준으로 맞게
+    바뀌었지만 일은 이미 일어났고, 결과를 우리는 모른다. 카드에 적힌 대로라 J1 도 못 잡는다.
+
+    근거는 **카드 문장 속 날짜**다. 날짜 칸은 보조 정보라 발표일 같은 다른 날짜가 섞인다.
+    문장에 정확한 날짜가 있고 전부 방송일 이전이며, 방송일 이후를 가리키는 연도가 없을
+    때만 뺀다 ("10월 29일 발표 … 2027년 도입 예정" 은 남는다).
+    """
+    keep, dropped = [], []
+    for card in facts.cards:
+        if not FUTURE_TENSE.search(card.text):
+            keep.append(card)
+            continue
+        days = []
+        for m in _TEXT_FULL_DATE.finditer(card.text):
+            try:
+                days.append(date(int(m[1]), int(m[2]), int(m[3])))
+            except ValueError:
+                continue
+        years = [int(y) for y in _TEXT_YEAR.findall(card.text)]
+        if days and max(days) < broadcast and max(years) <= broadcast.year:
+            dropped.append((card.text[:60], max(days).isoformat()))
+            continue
+        keep.append(card)
+    return FactSet(article_ref=facts.article_ref, cards=keep), dropped
 
 
 def is_outlook_sentence(text: str) -> bool:
@@ -450,6 +493,9 @@ def extract(
 
     # 결정론 후처리. 여기가 P1의 유일한 관측 지점이다.
     merged = verify(article, facts, broadcast_date)
+    # 기사 시점의 예정인데 방송일에 이미 지난 것은 뺀다 — "지난 7일 … 펼칩니다".
+    facts, merged.stale_future = drop_stale_future(facts, broadcast_date)
+
     # 검증은 기사 기준 절대 날짜로 끝냈다. 이제 방송에서 말할 형태로 바꾼다 — P3 와 J1 이
     # 같은 카드를 보므로 판정 근거가 어긋나지 않는다 (`지난 4일`, `내년 1학기`).
     facts = FactSet(

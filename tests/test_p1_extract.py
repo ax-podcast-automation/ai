@@ -319,3 +319,28 @@ def test_a_bad_date_does_not_drop_the_card():
     assert [d.isoformat() for d in facts.cards[0].absolute_dates] == ["2026-08-21"]
     assert [v for _, v in report.dropped_dates] == ["2027", "2027-03", "2027년 1학기"]
     assert report.invalid_cards == []
+
+
+def test_a_plan_whose_date_has_passed_by_broadcast_is_dropped():
+    """실측(농구): 기사 11/4 의 "다가오는 7일 … 펼칠 결승 진출전" 이 방송 11/26 대본에서
+    "지난 7일 … 펼칩니다" 가 됐다. 이미 지난 예정은 빼고 기록한다."""
+    from datetime import date
+
+    from ax_podcast.contracts import FactCard, FactSet
+    from ax_podcast.stages.p1_facts import drop_stale_future
+
+    def card(n: int, text: str, when: date | None) -> FactCard:
+        return FactCard(fact_id=f"A01.F0{n}", article_ref="A01", type="FACT", text=text,
+                        absolute_dates=[when] if when else [])
+
+    facts = FactSet(article_ref="A01", cards=[
+        card(1, "경희대는 2026년 11월 7일 성균관대를 상대로 결승 진출전을 펼친다.", date(2026, 11, 7)),
+        card(2, "경희대는 2026년 11월 4일 열린 경기에서 이겼다.", date(2026, 11, 4)),
+        card(3, "플랫폼은 2027년 1학기부터 도입될 예정이다.", date(2027, 3, 1)),
+        card(4, "도서관은 리모델링을 진행할 계획이다.", None),
+        # 지난 발표일과 미래 도입 연도가 함께 있으면 남긴다 — 날짜 칸이 지난 날짜여도.
+        card(5, "대학은 2026년 10월 29일 2027년 도입할 계획을 발표했다.", date(2026, 10, 29)),
+    ])
+    kept, dropped = drop_stale_future(facts, date(2026, 11, 26))
+    assert [c.fact_id for c in kept.cards] == ["A01.F02", "A01.F03", "A01.F04", "A01.F05"]
+    assert dropped == [("경희대는 2026년 11월 7일 성균관대를 상대로 결승 진출전을 펼친다.", "2026-11-07")]

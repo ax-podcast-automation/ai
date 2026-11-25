@@ -448,6 +448,7 @@ def _record_extraction(report: object, store: ArtifactStore, ref: str) -> None:
             "summary": report.summary(),
             "invalid_cards": report.invalid_cards,
             "dropped_dates": getattr(report, "dropped_dates", []),
+            "stale_future": getattr(report, "stale_future", []),
             "skipped_outlook": report.skipped_outlook,
             "fabricated_numbers": [(t, sorted(n)) for t, n in report.fabricated_numbers],
             "fabricated_quotes": report.fabricated_quotes,
