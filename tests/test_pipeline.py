@@ -232,6 +232,7 @@ def test_every_stage_leaves_an_artifact(workspace: Path):
         ("manifest.json",),
         store.articles("A01"),
         store.facts("A01"),
+        ("p1", "report", "A01.json"),
         ("p2", "selection", "A01.json"),
         ("p2", "outline", "A01.json"),
         ("p2", "coverage", "A01.json"),

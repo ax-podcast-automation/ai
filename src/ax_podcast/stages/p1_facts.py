@@ -100,6 +100,8 @@ class ExtractionReport:
     #: 계약을 통과하지 못해 버린 카드. (본문 일부, 이유)
     #: 조용히 버리면 그 사실이 방송에서 사라진 것을 아무도 모른다.
     invalid_cards: list[tuple[str, str]] = field(default_factory=list)
+    #: 날짜가 아니라서 absolute_dates 에서 뺀 값. (본문 일부, 값) — 카드는 살린다.
+    dropped_dates: list[tuple[str, str]] = field(default_factory=list)
     #: 어느 모델·어느 프롬프트 버전의 출력인가. 캘리브레이션 라벨이 여기 묶인다.
     model: str | None = None
     prompt_digest: str | None = None
@@ -338,6 +340,33 @@ def _reason(exc: Exception) -> str:
     return str(exc).splitlines()[0]
 
 
+#: absolute_dates 가 받는 형태. 연도만(`2027`)·학기(`2027년 1학기`)는 날짜가 아니다.
+ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _clean_dates(raw: dict, report: ExtractionReport) -> list[date]:
+    """날짜가 아닌 값은 날짜 칸에서만 뺀다. 카드는 살린다.
+
+    실측(그로우쿠, 2026-11-26): 모델이 "2027년 1학기부터 도입" 카드의 absolute_dates 에
+    연도·학기를 넣었고, 계약 검사가 **카드 전체**를 버려 기사의 핵심 사실이 대본에서
+    사라졌다. 날짜 칸은 상대 날짜 계산용 보조 정보이고, 사실은 text 에 있다.
+    """
+    values = raw.get("absolute_dates") or []
+    if not isinstance(values, list):
+        values = [values]
+    out: list[date] = []
+    for value in values:
+        text = str(value).strip()
+        if isinstance(value, str) and ISO_DATE.match(text):
+            try:
+                out.append(date.fromisoformat(text))
+                continue
+            except ValueError:
+                pass
+        report.dropped_dates.append((str(raw.get("text", ""))[:60], text))
+    return out
+
+
 def build_cards(
     payload: dict, article: Article, report: ExtractionReport
 ) -> list[FactCard]:
@@ -369,7 +398,7 @@ def build_cards(
                     source_unit_ids=_normalize_unit_ids(
                         raw.get("source_unit_ids"), article.article_ref, known
                     ),
-                    absolute_dates=raw.get("absolute_dates") or [],
+                    absolute_dates=_clean_dates(raw, report),
                 )
             )
         except (ValidationError, ValueError) as e:
@@ -421,6 +450,7 @@ def extract(
     # 결정론 후처리. 여기가 P1의 유일한 관측 지점이다.
     merged = verify(article, facts, broadcast_date)
     merged.invalid_cards = report.invalid_cards
+    merged.dropped_dates = report.dropped_dates
     merged.skipped_outlook = report.skipped_outlook
     merged.model = response.model
     merged.prompt_digest = prompts.digest(prompt_name)

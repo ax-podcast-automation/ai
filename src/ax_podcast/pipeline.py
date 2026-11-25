@@ -220,6 +220,7 @@ def run_article(
         )
         run.facts = facts
         store.write_model(facts, *store.facts(article.article_ref))
+        _record_extraction(run.extraction_report, store, article.article_ref)
         if not facts.cards:
             return _excerpt(
                 run, config, store, broadcast_date, order, paragraphs, reason="팩트카드가 없습니다"
@@ -429,6 +430,27 @@ def _excerpt(
     run.segment = segment
     store.write_model(segment, *store.script(run.article_ref))
     return run
+
+
+def _record_extraction(report: object, store: ArtifactStore, ref: str) -> None:
+    """P1 리포트. 버린 카드·버린 날짜가 여기 남아야 "왜 이 사실이 대본에 없나"에 답한다."""
+    if report is None:
+        return
+    store.write_json(
+        {
+            "summary": report.summary(),
+            "invalid_cards": report.invalid_cards,
+            "dropped_dates": getattr(report, "dropped_dates", []),
+            "skipped_outlook": report.skipped_outlook,
+            "fabricated_numbers": [(t, sorted(n)) for t, n in report.fabricated_numbers],
+            "fabricated_quotes": report.fabricated_quotes,
+            "unknown_speakers": report.unknown_speakers,
+            "implausible_dates": [(t, d.isoformat()) for t, d in report.implausible_dates],
+        },
+        "p1",
+        "report",
+        f"{ref}.json",
+    )
 
 
 def _record_coverage(run: ArticleRun, facts: FactSet, store: ArtifactStore) -> None:

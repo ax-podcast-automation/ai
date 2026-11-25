@@ -300,3 +300,21 @@ def test_build_cards_requires_the_cards_key():
     report = verify(article, FactSet(article_ref="A01"), BROADCAST)
     with pytest.raises(ValueError, match="cards"):
         build_cards({}, article, report)
+
+
+def test_a_bad_date_does_not_drop_the_card():
+    """실측(그로우쿠): "2027년 1학기부터 도입" 카드의 날짜 칸에 연도·학기가 들어가
+    카드 전체가 버려졌고, 기사의 핵심 사실이 대본에서 사라졌다. 날짜 칸만 비운다."""
+    _, facts, report, _ = run_extract(
+        [
+            {
+                "type": "FACT",
+                "text": "플랫폼이 2027년 1학기부터 도입될 예정이다.",
+                "absolute_dates": [2027, "2027-03", "2027년 1학기", "2026-08-21"],
+            }
+        ]
+    )
+    assert [c.text for c in facts.cards] == ["플랫폼이 2027년 1학기부터 도입될 예정이다."]
+    assert [d.isoformat() for d in facts.cards[0].absolute_dates] == ["2026-08-21"]
+    assert [v for _, v in report.dropped_dates] == ["2027", "2027-03", "2027년 1학기"]
+    assert report.invalid_cards == []
