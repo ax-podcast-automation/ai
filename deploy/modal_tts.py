@@ -10,9 +10,9 @@ ICL 을 켜고 끈다. 음량·이어 붙이기는 호출한 쪽(`qwen.render`)�
 
     PYTHONPATH=src modal deploy deploy/modal_tts.py
 
-한 문장 시험 (레포의 refs/anchor.wav 로 합성해 modal_smoke.wav 를 남긴다)
+한 문장 시험 (refs/anchor.wav 로 합성해 modal_smoke.wav 를 남긴다. refs/ 는 git 에 없다)
 
-    PYTHONPATH=src modal run deploy/modal_tts.py
+    PYTHONPATH=src modal run deploy/modal_tts.py --ref <참조 wav>
 
 배포할 때 바꿀 수 있는 것
 
@@ -106,7 +106,10 @@ class Synth:
 
 
 @app.local_entrypoint()
-def smoke(text: str = "경희대학교 학생 식당이 다음 달부터 저녁 여덟 시까지 문을 엽니다.") -> None:
+def smoke(
+    text: str = "경희대학교 학생 식당이 다음 달부터 저녁 여덟 시까지 문을 엽니다.",
+    ref: str = "refs/anchor.wav",
+) -> None:
     """한 문장을 합성해 modal_smoke.wav 로 남긴다. 걸린 시간과 장치를 찍는다."""
     import time
     from pathlib import Path
@@ -116,7 +119,7 @@ def smoke(text: str = "경희대학교 학생 식당이 다음 달부터 저녁 
 
     from ax_podcast.tts.qwen import prepare_reference
 
-    ref = prepare_reference(Path("refs/anchor.wav"), Path("modal_smoke_ref16.wav"))
+    ref = prepare_reference(Path(ref), Path("modal_smoke_ref16.wav"))
     started = time.time()
     out = Synth().synthesize.remote(
         text,
