@@ -47,6 +47,7 @@ from pathlib import Path
 
 from . import loudness
 from .plan import REF_CHANNELS, REF_SAMPLE_RATE, Clip, TTSPlan
+from .timeline import ClipAudio, find_silences
 
 DEFAULT_MODEL = "Qwen/Qwen3-TTS-12Hz-0.6B-Base"
 DEFAULT_LANGUAGE = "Korean"
@@ -63,6 +64,8 @@ class TTSResult:
     skipped_reason: str | None = None
     device: str | None = None
     loudness: loudness.LoudnessReport | None = None
+    #: 클립마다 에피소드 안의 위치와 묵음. 문장 타임라인(`timeline.py`)의 재료다.
+    clip_audio: list[ClipAudio] = field(default_factory=list)
 
     @property
     def rendered(self) -> bool:
@@ -239,9 +242,20 @@ def render(
 
     # 보정한 값으로 클립을 다시 쓴다. 따로 들어볼 때도 에피소드와 음량이 같아야 한다.
     pieces: list = []
+    offset = 0  # 샘플. ms 로 바꾸며 반올림하면 클립마다 오차가 쌓인다
     for path, clip, wav in zip(result.clips, plan.clips, waves):
         sf.write(str(path), wav, episode_rate)
         pieces.append(wav)
+        # 이어 붙이기 전에 잰다. 뒤의 정규화·피크 제한은 이득만 바꾸고 길이는 그대로다.
+        result.clip_audio.append(
+            ClipAudio(
+                clip_id=clip.clip_id,
+                offset_ms=round(offset * 1000 / episode_rate),
+                duration_ms=round(len(wav) * 1000 / episode_rate),
+                silences=find_silences(wav, episode_rate),
+            )
+        )
+        offset += len(wav) + int(episode_rate * clip.pause_ms / 1000)
         if clip.pause_ms:
             # 묵음은 화자가 바뀌는 자리에만. 문장마다 넣으면 억양이 끊긴다.
             pieces.append(np.zeros(int(episode_rate * clip.pause_ms / 1000), dtype="float32"))
