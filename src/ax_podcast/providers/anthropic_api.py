@@ -156,6 +156,14 @@ class AnthropicProvider:
                 self.name, f"모델이 응답을 거부했습니다 ({detail})", retryable=False
             )
 
+        # 출력 상한에서 잘린 경우. 잘린 JSON 은 파싱 오류로만 보여 원인을 숨긴다.
+        if getattr(response, "stop_reason", None) == "max_tokens":
+            raise ProviderError(
+                self.name,
+                f"출력이 max_tokens({req.max_tokens})에서 잘렸습니다 — 사고 토큰도 이 한도에 든다",
+                retryable=False,
+            )
+
         text = "".join(
             b.text for b in response.content if getattr(b, "type", None) == "text"
         ).strip()

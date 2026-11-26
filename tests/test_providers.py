@@ -405,6 +405,30 @@ def test_anthropic_empty_prompt_is_not_retryable():
     assert not e.value.retryable
 
 
+def anthropic_with_response(**fields):
+    from ax_podcast.providers.anthropic_api import AnthropicProvider
+
+    provider = AnthropicProvider(model="claude-test")
+    response = SimpleNamespace(content=[], model="claude-test", usage=None, stop_details=None, **fields)
+    provider._client = SimpleNamespace(messages=SimpleNamespace(create=lambda **_: response))
+    return provider
+
+
+def test_anthropic_truncated_output_names_the_token_ceiling():
+    """잘린 판정 JSON 이 파싱 오류로만 보이면 원인을 못 찾는다. 사고 토큰도 한도에 든다."""
+    provider = anthropic_with_response(stop_reason="max_tokens")
+    with pytest.raises(ProviderError, match="max_tokens") as e:
+        provider.complete(LLMRequest(prompt="판정", max_tokens=16000))
+    assert not e.value.retryable
+
+
+def test_j1_leaves_room_for_thinking():
+    """Claude Opus 5.5 는 thinking 을 끌 수 없다. 판정 JSON 이 사고에 밀려 잘리면 안 된다."""
+    from ax_podcast.judges.j1_factuality import J1_MAX_TOKENS
+
+    assert J1_MAX_TOKENS >= 16000
+
+
 # ── gemini — 사고 토큰 예산 ──────────────────────────────────────────
 
 
