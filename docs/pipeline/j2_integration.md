@@ -1,5 +1,7 @@
 # J2 설계 — 통합 검증
 
+> **대담 경로(`dialogue-v1`) 문서.** main 은 2026-11-26 부터 1인 낭독이다 — [monologue_and_coverage.md](monologue_and_coverage.md), [legacy/dialogue/README.md](../../legacy/dialogue/README.md).
+
 작성일: 2026-09-27
 버전: 1.0
 범위: P4c 출력 에피소드 대본 → TTS 입력 승인

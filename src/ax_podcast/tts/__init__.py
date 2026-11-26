@@ -7,12 +7,12 @@
 import 를 호출 시점까지 미룬다.
 """
 
-from .plan import REF_CHANNELS, REF_SAMPLE_RATE, TURN_PAUSE_MS, Clip, TTSPlan, build_plan
+from .plan import PAUSE_MS, REF_CHANNELS, REF_SAMPLE_RATE, Clip, TTSPlan, build_plan
 
 __all__ = [
+    "PAUSE_MS",
     "REF_CHANNELS",
     "REF_SAMPLE_RATE",
-    "TURN_PAUSE_MS",
     "Clip",
     "TTSPlan",
     "build_plan",

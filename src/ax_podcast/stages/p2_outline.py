@@ -1,7 +1,7 @@
 """P2 — 아웃라인.
 
   P2a  결정론적 코드 필터 — salience 집계 + MMR 다양성 + 화자 상한
-  P2b  LLM 배치 — 어느 카드를 어느 문답 쌍에서 다루는가 + 인트로 근거 선언
+  P2b  LLM 배치 — 어느 카드를 어느 문단에서 다루는가. 첫 문단이 리드
   P2c  커버리지 검증 — 카드→대본 방향의 누락·phantom 검사
 
 J1이 대본→카드(precision)를 보고, P2c가 카드→대본(recall)을 본다.
@@ -68,6 +68,8 @@ class SelectionReport:
     #: salience 가 없어 원문 순서로 점수를 매긴 경우.
     salience_fallback: bool = False
     speakers: list[str] = field(default_factory=list)
+    #: 기사 첫 문장(리드)에서 나온 카드. 점수와 무관하게 고르고, 첫 문단에 둔다.
+    lead: list[str] = field(default_factory=list)
 
     @property
     def compression(self) -> float:
@@ -105,6 +107,14 @@ def card_scores(facts: FactSet, article: Article) -> tuple[dict[str, float], boo
         scores[card.fact_id] = round(1.0 - (first - 1) / total, 4)
 
     return scores, not has_salience
+
+
+def lead_fact_ids(facts: FactSet, article: Article) -> list[str]:
+    """기사 첫 문장(리드)에서 나온 카드. 첫 문장이 카드가 되지 않았으면 비어 있다."""
+    if not article.units:
+        return []
+    first = min(article.units, key=lambda u: u.order).unit_id
+    return [c.fact_id for c in facts.cards if first in c.source_unit_ids]
 
 
 def normalize_for_similarity(text: str) -> str:
@@ -165,7 +175,7 @@ def select_mmr(
 def select(
     facts: FactSet,
     article: Article,
-    pairs: int,
+    paragraphs: int,
     config: SelectionConfig | None = None,
 ) -> tuple[FactSet, SelectionReport]:
     """P2a — 이 꼭지에서 다룰 카드를 고른다.
@@ -179,7 +189,7 @@ def select(
         return facts, report
 
     scores, report.salience_fallback = card_scores(facts, article)
-    want = max(1, round(pairs * budget.FACTS_PER_PAIR))
+    want = max(1, round(paragraphs * budget.FACTS_PER_PARAGRAPH))
 
     similarity = lexical_similarity
     if config.similarity == "embedding":
@@ -188,6 +198,13 @@ def select(
     ranked = select_mmr(
         list(facts.cards), scores, len(facts.cards), lam=config.mmr_lambda, similarity=similarity
     )
+
+    # 리드는 점수와 무관하게 먼저 고른다. 뉴스는 두괄식이라 첫 문장이 소식 그 자체다 —
+    # 실측(그로우쿠, 2026-11-26): salience 상위 6장에 "내년 1학기부터 도입" 리드가 빠졌다.
+    report.lead = lead_fact_ids(facts, article)
+    ranked = [c for c in ranked if c.fact_id in report.lead] + [
+        c for c in ranked if c.fact_id not in report.lead
+    ]
 
     # 화자 상한. 5분 꼭지에 12명 풀네임 소개는 불가능하다.
     picked: list[FactCard] = []
@@ -244,12 +261,12 @@ class OutlineReport:
     article_ref: str
     #: 선언에서 없는 카드를 가리킨 경우. 조용히 두면 P3가 빈 근거로 쓴다.
     phantom_fact_ids: list[str] = field(default_factory=list)
-    #: 어느 beat에도 들어가지 않아 코드가 끼워 넣은 카드.
+    #: 어느 문단에도 들어가지 않아 코드가 끼워 넣은 카드.
     reassigned: list[str] = field(default_factory=list)
-    #: beat 수가 예산과 달라 맞춘 경우.
-    beat_count_fixed: tuple[int, int] | None = None
-    #: 인트로 근거가 비어 코드가 채운 경우. 이게 자주 뜨면 프롬프트를 고쳐야 한다.
-    intro_repaired: bool = False
+    #: 문단 수가 예산과 달라 맞춘 경우. (모델이 낸 수, 맞춘 수)
+    paragraph_count_fixed: tuple[int, int] | None = None
+    #: 모델이 첫 문단이 아닌 곳에 둬서 코드가 첫 문단으로 옮긴 리드 카드.
+    lead_moved: list[str] = field(default_factory=list)
     topic_label_origin: str = "llm_shortened"
     model: str | None = None
     prompt_digest: str | None = None
@@ -322,22 +339,22 @@ def render_cards(facts: FactSet) -> str:
 
 def outline(
     facts: FactSet,
-    pairs: int,
+    paragraphs: int,
     provider: LLMProvider,
     *,
     title: str = "",
     subheadings: list[str] | None = None,
+    lead: list[str] | None = None,
     prompt_name: str = "p2_outline",
 ) -> tuple[dict, OutlineReport]:
-    """P2b — 카드를 문답 쌍에 배치하고 인트로 근거를 선언한다.
-
-    **인트로 fact_id 선언이 이 단계의 핵심 산출물이다.** 선언이 없으면 J1이
-    헤드라인 요약을 "근거 없음"으로 걸고, 그래서 인트로를 게이트에서 빼게 되고,
-    그 상태로 잰 오탐률은 게이트를 조이는 순간 무효가 된다
-    (j1_factuality.md 13장 INTRO 임시 플래그).
+    """P2b — 카드를 문단에 배치한다. 첫 문단이 리드다.
 
     모델 출력은 전부 코드가 고칠 수 있는 형태로만 받는다. 배치가 틀려도 파이프라인이
     멈추지 않아야 하고, 고친 내역은 리포트에 남는다.
+
+    Returns:
+        `{"article_ref", "paragraph_count", "paragraphs": [{"paragraph_id", "fact_ids",
+        "focus"}], "topic_label", "topic_label_origin"}`
     """
     report = OutlineReport(article_ref=facts.article_ref)
     if not facts.cards:
@@ -346,7 +363,7 @@ def outline(
     hints = subheadings or []
     prompt = prompts.render(
         prompt_name,
-        pairs=pairs,
+        paragraphs=paragraphs,
         title=title,
         article_ref=facts.article_ref,
         cards=render_cards(facts),
@@ -357,7 +374,8 @@ def outline(
     )
 
     payload = parse_object(response.text)
-    plan = _repair(payload, facts, pairs, report)
+    plan = _repair(payload, facts, paragraphs, report)
+    _lead_first(plan, lead or [], report)
     plan["topic_label"], report.topic_label_origin = verify_topic_label(
         str(payload.get("topic_label", "")), title
     )
@@ -365,6 +383,32 @@ def outline(
     report.model = response.model
     report.prompt_digest = prompts.digest(prompt_name)
     return plan, report
+
+
+def _lead_first(plan: dict, lead: list[str], report: OutlineReport) -> None:
+    """리드 카드를 첫 문단 맨 앞으로 옮긴다. 모델이 다른 문단에 두었으면 고친 것을 남긴다."""
+    items = plan["paragraphs"]
+    present = [fid for fid in lead if any(fid in i["fact_ids"] for i in items)]
+    if not items or not present:
+        return
+    moved = [fid for fid in present if fid not in items[0]["fact_ids"]]
+    for item in items:
+        item["fact_ids"] = [f for f in item["fact_ids"] if f not in present]
+    items[0]["fact_ids"] = present + items[0]["fact_ids"]
+    report.lead_moved = moved
+    # 리드를 빼서 빈 문단이 생기면 뺀다.
+    plan["paragraphs"] = [i for i in items if i["fact_ids"]]
+    for n, item in enumerate(plan["paragraphs"], start=1):
+        item["paragraph_id"] = f"{plan['article_ref']}.P{n:02d}"
+    plan["paragraph_count"] = len(plan["paragraphs"])
+
+
+def fallback_outline(facts: FactSet, paragraphs: int, *, title: str = "") -> dict:
+    """모델 없이 만든 배치. P2b 호출이 실패했을 때 P3 를 계속 시도하려고 쓴다."""
+    report = OutlineReport(article_ref=facts.article_ref)
+    plan = _repair({}, facts, paragraphs, report)
+    plan["topic_label"], plan["topic_label_origin"] = verify_topic_label("", title)
+    return plan
 
 
 def _ids(raw: object, known: set[str], phantom: list[str]) -> list[str]:
@@ -384,119 +428,85 @@ def _ids(raw: object, known: set[str], phantom: list[str]) -> list[str]:
     return out
 
 
-def _repair(payload: dict, facts: FactSet, pairs: int, report: OutlineReport) -> dict:
+def _repair(payload: dict, facts: FactSet, paragraphs: int, report: OutlineReport) -> dict:
     """모델 배치를 쓸 수 있는 형태로 맞춘다. 고친 것은 전부 리포트에 남긴다."""
     known = {c.fact_id for c in facts.cards}
-    scores_order = [c.fact_id for c in facts.cards]
+    order = [c.fact_id for c in facts.cards]
+    paragraphs = max(1, paragraphs)
 
-    raw_beats = payload.get("beats")
-    beats: list[dict] = []
-    for i, raw in enumerate(raw_beats if isinstance(raw_beats, list) else [], start=1):
+    raw_items = payload.get("paragraphs")
+    items: list[dict] = []
+    for raw in raw_items if isinstance(raw_items, list) else []:
         if not isinstance(raw, dict):
             continue
         fact_ids = _ids(raw.get("fact_ids"), known, report.phantom_fact_ids)
-        if not fact_ids:
-            continue
-        asks = _ids(raw.get("asks_about"), known, report.phantom_fact_ids)
-        beats.append(
-            {
-                "beat_id": f"B{len(beats) + 1:02d}",
-                "fact_ids": fact_ids,
-                # 비면 그 beat의 카드를 묻는 것으로 본다. ANSWER_LEAK 판정 입력이다.
-                "asks_about": asks or list(fact_ids),
-                "focus": str(raw.get("focus", "")).strip(),
-            }
-        )
-        _ = i
+        if fact_ids:
+            items.append({"fact_ids": fact_ids, "focus": str(raw.get("focus", "")).strip()})
 
-    # 카드를 한 beat에만 둔다. 중복이면 처음 등장한 beat만 남긴다 — 같은 말을 두 번 한다.
+    # 카드를 한 문단에만 둔다. 중복이면 처음 등장한 문단만 남긴다 — 같은 말을 두 번 한다.
     seen: set[str] = set()
-    for beat in beats:
-        beat["fact_ids"] = [f for f in beat["fact_ids"] if not (f in seen or seen.add(f))]
-    beats = [b for b in beats if b["fact_ids"]]
+    for item in items:
+        item["fact_ids"] = [f for f in item["fact_ids"] if not (f in seen or seen.add(f))]
+    items = [i for i in items if i["fact_ids"]]
 
-    if not beats:
-        # 모델 출력을 못 쓰는 경우. 카드를 순서대로 쌍에 나눈다.
-        beats = _even_beats(scores_order, pairs)
-        report.beat_count_fixed = (0, len(beats))
+    if not items:
+        # 모델 출력을 못 쓰는 경우. 카드를 순서대로 문단에 나눈다.
+        items = _even_split(order, paragraphs)
+        report.paragraph_count_fixed = (0, len(items))
 
-    # 빠진 카드를 먼저 끼운다. 순서가 중요하다 — beat 수를 먼저 맞추면 쪼갤 카드가
-    # 없어서 맞춰지지 않고, 그 뒤에 남은 카드가 한 beat에 몰린다.
-    placed = {f for b in beats for f in b["fact_ids"]}
-    for fid in scores_order:
+    # 빠진 카드를 먼저 끼운다. 순서가 중요하다 — 문단 수를 먼저 맞추면 쪼갤 카드가
+    # 없어서 맞춰지지 않고, 그 뒤에 남은 카드가 한 문단에 몰린다.
+    placed = {f for i in items for f in i["fact_ids"]}
+    for fid in order:
         if fid not in placed:
             # 고르고도 어디에도 안 들어간 카드는 P3가 쓸 수 없다 — 조용한 누락이다.
-            min(beats, key=lambda b: len(b["fact_ids"]))["fact_ids"].append(fid)
+            min(items, key=lambda i: len(i["fact_ids"]))["fact_ids"].append(fid)
             report.reassigned.append(fid)
 
-    if len(beats) != pairs:
-        before = report.beat_count_fixed[0] if report.beat_count_fixed else len(beats)
-        beats = _fit_beats(beats, pairs)
-        report.beat_count_fixed = (before, len(beats))
+    if len(items) != paragraphs:
+        before = report.paragraph_count_fixed[0] if report.paragraph_count_fixed else len(items)
+        items = _fit(items, paragraphs)
+        report.paragraph_count_fixed = (before, len(items))
 
-    intro_ids = _ids((payload.get("intro") or {}).get("fact_ids"), known, report.phantom_fact_ids)
-
-    if not intro_ids:
-        # 인트로 근거가 비면 J1이 헤드라인을 근거 없음으로 건다. 첫 beat의 카드로 채운다.
-        intro_ids = beats[0]["fact_ids"][:2]
-        report.intro_repaired = True
-
-    for beat in beats:
-        beat["asks_about"] = [f for f in beat["asks_about"] if f in beat["fact_ids"]] or list(
-            beat["fact_ids"]
-        )
-
-    return {
-        "article_ref": facts.article_ref,
-        "pairs": len(beats),
-        "intro": {
-            "fact_ids": intro_ids,
-            "focus": str((payload.get("intro") or {}).get("focus", "")).strip(),
-        },
-        "beats": beats,
-    }
-
-
-def _even_beats(fact_ids: list[str], pairs: int) -> list[dict]:
-    """카드를 순서대로 쌍에 균등 배분한다. 모델 출력을 못 쓸 때의 폴백."""
-    pairs = max(1, pairs)
-    buckets: list[list[str]] = [[] for _ in range(min(pairs, max(1, len(fact_ids))))]
-    for i, fid in enumerate(fact_ids):
-        buckets[i % len(buckets)].append(fid)
-    return [
-        {"beat_id": f"B{i:02d}", "fact_ids": ids, "asks_about": list(ids), "focus": ""}
-        for i, ids in enumerate(buckets, start=1)
-        if ids
+    ref = facts.article_ref
+    numbered = [
+        {"paragraph_id": f"{ref}.P{i:02d}", "fact_ids": item["fact_ids"], "focus": item["focus"]}
+        for i, item in enumerate(items, start=1)
     ]
+    return {"article_ref": ref, "paragraph_count": len(numbered), "paragraphs": numbered}
 
 
-def _fit_beats(beats: list[dict], pairs: int) -> list[dict]:
-    """beat 수를 예산에 맞춘다. 길이는 예산이 정하고 모델이 정하지 않는다."""
-    if len(beats) > pairs:
-        # 넘치면 뒤쪽 beat의 카드를 마지막 남는 beat에 합친다. 버리지 않는다.
-        keep, overflow = beats[:pairs], beats[pairs:]
-        for beat in overflow:
-            keep[-1]["fact_ids"].extend(beat["fact_ids"])
-            keep[-1]["asks_about"].extend(beat["asks_about"])
-        beats = keep
-    elif len(beats) < pairs:
-        # 모자라면 가장 무거운 beat를 **절반으로** 쪼갠다. 한 장씩 떼면 앞 beat에
-        # 카드가 몰린 채로 남아 답변 하나가 길어진다.
-        while len(beats) < pairs:
-            donor = max(beats, key=lambda b: len(b["fact_ids"]))
+def _even_split(fact_ids: list[str], paragraphs: int) -> list[dict]:
+    """카드를 순서대로 문단에 나눈다. 앞 문단부터 채운다 — 리드가 먼저다."""
+    count = min(max(1, paragraphs), max(1, len(fact_ids)))
+    size, extra = divmod(len(fact_ids), count)
+    out, start = [], 0
+    for i in range(count):
+        end = start + size + (1 if i < extra else 0)
+        if fact_ids[start:end]:
+            out.append({"fact_ids": fact_ids[start:end], "focus": ""})
+        start = end
+    return out
+
+
+def _fit(items: list[dict], paragraphs: int) -> list[dict]:
+    """문단 수를 예산에 맞춘다. 길이는 예산이 정하고 모델이 정하지 않는다."""
+    if len(items) > paragraphs:
+        # 넘치면 뒤쪽 문단의 카드를 마지막 남는 문단에 합친다. 버리지 않는다.
+        keep, overflow = items[:paragraphs], items[paragraphs:]
+        for item in overflow:
+            keep[-1]["fact_ids"].extend(item["fact_ids"])
+        items = keep
+    else:
+        # 모자라면 가장 무거운 문단을 **절반으로** 쪼갠다.
+        while len(items) < paragraphs:
+            donor = max(items, key=lambda i: len(i["fact_ids"]))
             if len(donor["fact_ids"]) < 2:
                 break
             cut = len(donor["fact_ids"]) // 2
             moved, donor["fact_ids"] = donor["fact_ids"][-cut:], donor["fact_ids"][:-cut]
-            donor["asks_about"] = [
-                f for f in donor["asks_about"] if f in donor["fact_ids"]
-            ] or list(donor["fact_ids"])
-            beats.append(
-                {"beat_id": "", "fact_ids": moved, "asks_about": list(moved), "focus": ""}
-            )
-    for i, beat in enumerate(beats, start=1):
-        beat["beat_id"] = f"B{i:02d}"
-    return beats
+            items.insert(items.index(donor) + 1, {"fact_ids": moved, "focus": ""})
+    return items
 
 
 # ── P2c 커버리지 ──────────────────────────────────────────────────────
@@ -552,12 +562,6 @@ def coverage(
     declared: set[str] = set()
     for turn in segment.turns:
         declared.update(turn.fact_ids)
-        declared.update(turn.premise_fact_ids)
-        if turn.parts:
-            parts = turn.parts
-            for part in (parts.recap, parts.bridge, parts.headline, parts.question):
-                if part:
-                    declared.update(part.fact_ids)
 
     report = CoverageReport(
         article_ref=selected.article_ref,

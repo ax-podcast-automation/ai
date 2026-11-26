@@ -18,10 +18,8 @@ import pytest
 
 from ax_podcast.config import SelectionConfig
 from ax_podcast.contracts import (
-    BridgeParts,
     FactCard,
     FactSet,
-    Part,
     Segment,
     Turn,
 )
@@ -161,14 +159,14 @@ def test_mmr_is_deterministic_on_ties():
 # ── P2a 선택 ──────────────────────────────────────────────────────────
 
 
-def test_selection_respects_the_pair_budget():
+def test_selection_respects_the_paragraph_budget():
     """길이는 팩트 밀도에서 유도된다. 모델이 정하지 않는다."""
     article, _ = article_of("vou_03_종말시계", "A03")
     facts = cards_from(article, 24)
-    picked, report = select(facts, article, pairs=3)
+    picked, report = select(facts, article, paragraphs=3)
 
     assert report.total == 24
-    assert report.selected == 6  # 3쌍 × 팩트 2장
+    assert report.selected == 6  # 3문단 × 팩트 2장
     assert len(picked.cards) == 6
     assert len(report.dropped_by_budget) == 18
     assert report.compression == pytest.approx(0.25)
@@ -180,7 +178,7 @@ def test_speaker_cap_applies():
     speakers = {i: f"발화자{i} 교수" for i in range(1, 13)}
     facts = cards_from(article, 24, speakers=speakers)
 
-    picked, report = select(facts, article, pairs=4, config=SelectionConfig(max_speakers=2))
+    picked, report = select(facts, article, paragraphs=3, config=SelectionConfig(max_speakers=2))
 
     assert len({c.speaker for c in picked.cards if c.speaker}) <= 2
     assert report.dropped_by_speaker_cap, "상한에 걸린 카드가 리포트에 남아야 한다"
@@ -190,13 +188,13 @@ def test_speaker_cap_applies():
 def test_selection_returns_cards_in_fact_id_order():
     """MMR 순서는 선택용이다. 방송 순서는 P2b가 정한다."""
     article, _ = article_of("vou_01_교육교부금")
-    picked, _ = select(cards_from(article), article, pairs=3)
+    picked, _ = select(cards_from(article), article, paragraphs=3)
     assert [c.fact_id for c in picked.cards] == sorted(c.fact_id for c in picked.cards)
 
 
 def test_empty_factset_is_not_an_error():
     article, _ = article_of("vou_01_교육교부금")
-    picked, report = select(FactSet(article_ref="A01"), article, pairs=3)
+    picked, report = select(FactSet(article_ref="A01"), article, paragraphs=3)
     assert len(picked.cards) == 0
     assert report.total == 0
 
@@ -265,15 +263,15 @@ def test_empty_label_falls_back():
 # ── P2b 배치 ──────────────────────────────────────────────────────────
 
 
-def run_outline(payload: dict, pairs: int = 3, stem: str = "vou_01_교육교부금"):
+def run_outline(payload: dict, paragraphs: int = 3, stem: str = "vou_01_교육교부금"):
     article, ingest_report = article_of(stem)
-    picked, _ = select(cards_from(article), article, pairs=pairs)
+    picked, _ = select(cards_from(article), article, paragraphs=paragraphs)
     provider = FakeProvider(
         model="fake-p2b", response=json.dumps(payload, ensure_ascii=False)
     )
     plan, report = outline(
         picked,
-        pairs,
+        paragraphs,
         provider,
         title=article.title,
         subheadings=ingest_report.subheadings,
@@ -281,150 +279,112 @@ def run_outline(payload: dict, pairs: int = 3, stem: str = "vou_01_교육교부�
     return picked, plan, report, provider
 
 
-def good_payload(picked_ids: list[str], pairs: int) -> dict:
-    per = max(1, len(picked_ids) // pairs)
-    beats = []
-    for i in range(pairs):
+def good_payload(picked_ids: list[str], paragraphs: int) -> dict:
+    per = max(1, len(picked_ids) // paragraphs)
+    items = []
+    for i in range(paragraphs):
         chunk = picked_ids[i * per : (i + 1) * per] or [picked_ids[-1]]
-        beats.append(
-            {"beat_id": f"B{i + 1:02d}", "fact_ids": chunk, "asks_about": chunk[:1], "focus": "초점"}
-        )
-    return {
-        "topic_label": "교육교부금",
-        "intro": {"fact_ids": picked_ids[:2], "focus": "소개"},
-        "beats": beats,
-    }
+        items.append({"paragraph_id": f"P{i + 1:02d}", "fact_ids": chunk, "focus": "초점"})
+    return {"topic_label": "교육교부금", "paragraphs": items}
+
+
+def placed_ids(plan: dict) -> list[str]:
+    return [f for item in plan["paragraphs"] for f in item["fact_ids"]]
 
 
 def test_outline_keeps_a_well_formed_plan():
     article, _ = article_of("vou_01_교육교부금")
-    picked, _ = select(cards_from(article), article, pairs=3)
+    picked, _ = select(cards_from(article), article, paragraphs=3)
     ids = [c.fact_id for c in picked.cards]
 
     _, plan, report, _ = run_outline(good_payload(ids, 3))
 
-    assert plan["pairs"] == 3
-    assert [b["beat_id"] for b in plan["beats"]] == ["B01", "B02", "B03"]
-    assert not report.intro_repaired
+    assert plan["paragraph_count"] == 3
+    assert [i["paragraph_id"] for i in plan["paragraphs"]] == ["A01.P01", "A01.P02", "A01.P03"]
     assert not report.phantom_fact_ids
-    assert report.beat_count_fixed is None
+    assert report.paragraph_count_fixed is None
 
 
-def test_intro_fact_ids_are_always_declared():
-    """이게 이 단계의 핵심 산출물이다.
-
-    선언이 없으면 J1이 헤드라인을 근거 없음으로 걸고, 그래서 인트로를 게이트에서
-    빼게 되고, 그 상태로 잰 오탐률은 게이트를 조이는 순간 무효가 된다.
-    """
-    picked, plan, report, _ = run_outline({"intro": {}, "beats": []})
-
-    assert plan["intro"]["fact_ids"], "비어 있으면 intro_strict 를 켤 수 없다"
-    assert report.intro_repaired, "코드가 채웠다는 사실이 남아야 한다"
-    assert set(plan["intro"]["fact_ids"]) <= {c.fact_id for c in picked.cards}
+def test_paragraph_ids_are_assigned_by_code():
+    """문단 id 는 P3 응답을 맞추는 열쇠다. 모델이 낸 id 를 믿지 않고 코드가 매긴다."""
+    _, plan, _, _ = run_outline(
+        {"paragraphs": [{"paragraph_id": "엉뚱", "fact_ids": ["A01.F01"]}]}, paragraphs=1
+    )
+    assert [i["paragraph_id"] for i in plan["paragraphs"]] == ["A01.P01"]
 
 
 def test_phantom_fact_ids_are_recorded_not_passed_on():
     """없는 카드를 가리킨 선언을 그대로 두면 P3가 빈 근거로 쓴다."""
     picked, plan, report, _ = run_outline(
-        {
-            "intro": {"fact_ids": ["A01.F99"]},
-            "beats": [{"fact_ids": ["A01.F01", "A01.F98"]}],
-        }
+        {"paragraphs": [{"fact_ids": ["A01.F01", "A01.F98"]}, {"fact_ids": ["A01.F99"]}]}
     )
     assert sorted(report.phantom_fact_ids) == ["A01.F98", "A01.F99"]
-    declared = {f for b in plan["beats"] for f in b["fact_ids"]} | set(plan["intro"]["fact_ids"])
-    assert declared <= {c.fact_id for c in picked.cards}
+    assert set(placed_ids(plan)) <= {c.fact_id for c in picked.cards}
 
 
-def test_beat_count_is_fixed_to_the_budget():
-    """모델이 한 beat만 내도 예산대로 맞춘다. 길이는 예산이 정한다."""
+def test_paragraph_count_is_fixed_to_the_budget():
+    """모델이 한 문단만 내도 예산대로 맞춘다. 길이는 예산이 정한다."""
     _, plan, report, _ = run_outline(
-        {"intro": {}, "beats": [{"fact_ids": ["A01.F01"], "focus": "전부"}]}, pairs=3
+        {"paragraphs": [{"fact_ids": ["A01.F01"], "focus": "전부"}]}, paragraphs=3
     )
-    assert plan["pairs"] == 3
-    assert report.beat_count_fixed == (1, 3)
-    # 쪼갤 때 앞 beat에 몰리지 않아야 한다.
-    sizes = [len(b["fact_ids"]) for b in plan["beats"]]
+    assert plan["paragraph_count"] == 3
+    assert report.paragraph_count_fixed == (1, 3)
+    # 쪼갤 때 앞 문단에 몰리지 않아야 한다.
+    sizes = [len(i["fact_ids"]) for i in plan["paragraphs"]]
     assert max(sizes) - min(sizes) <= 2, sizes
 
 
-def test_overflowing_beats_are_merged_not_dropped():
+def test_overflowing_paragraphs_are_merged_not_dropped():
     article, _ = article_of("vou_01_교육교부금")
-    picked, _ = select(cards_from(article), article, pairs=2)
+    picked, _ = select(cards_from(article), article, paragraphs=2)
     ids = [c.fact_id for c in picked.cards]
-    _, plan, report, _ = run_outline(good_payload(ids, 4), pairs=2)
+    _, plan, _, _ = run_outline(good_payload(ids, 4), paragraphs=2)
 
-    assert plan["pairs"] == 2
-    placed = [f for b in plan["beats"] for f in b["fact_ids"]]
-    assert set(placed) == set(ids), "넘친 beat의 카드를 버리면 안 된다"
+    assert plan["paragraph_count"] == 2
+    assert set(placed_ids(plan)) == set(ids), "넘친 문단의 카드를 버리면 안 된다"
 
 
 def test_every_selected_card_gets_placed():
     """고르고도 어디에도 안 들어간 카드는 P3가 쓸 수 없다 — 조용한 누락이다."""
-    picked, plan, report, _ = run_outline(
-        {"intro": {}, "beats": [{"fact_ids": ["A01.F01"]}]}, pairs=3
-    )
-    placed = {f for b in plan["beats"] for f in b["fact_ids"]}
-    assert placed == {c.fact_id for c in picked.cards}
+    picked, plan, report, _ = run_outline({"paragraphs": [{"fact_ids": ["A01.F01"]}]}, paragraphs=3)
+    assert set(placed_ids(plan)) == {c.fact_id for c in picked.cards}
     assert report.reassigned
 
 
-def test_a_card_is_not_used_in_two_beats():
-    """같은 카드를 두 beat에서 다루면 같은 말을 두 번 한다."""
+def test_a_card_is_not_used_in_two_paragraphs():
+    """같은 카드를 두 문단에서 다루면 같은 말을 두 번 한다."""
     _, plan, _, _ = run_outline(
         {
-            "intro": {"fact_ids": ["A01.F01"]},
-            "beats": [
+            "paragraphs": [
                 {"fact_ids": ["A01.F01", "A01.F02"]},
                 {"fact_ids": ["A01.F01", "A01.F03"]},
             ],
         },
-        pairs=2,
+        paragraphs=2,
     )
-    placed = [f for b in plan["beats"] for f in b["fact_ids"]]
+    placed = placed_ids(plan)
     assert len(placed) == len(set(placed))
 
 
-def test_asks_about_defaults_to_the_beat_cards():
-    """ANSWER_LEAK 판정의 입력이다. 비면 판정할 것이 없어진다."""
-    _, plan, _, _ = run_outline(
-        {"intro": {"fact_ids": ["A01.F01"]}, "beats": [{"fact_ids": ["A01.F01", "A01.F02"]}]},
-        pairs=1,
-    )
-    assert plan["beats"][0]["asks_about"] == ["A01.F01", "A01.F02"]
-
-
-def test_asks_about_is_confined_to_the_beat():
-    """다른 beat의 카드를 묻는다고 선언하면 ANSWER_LEAK 판정이 엉뚱한 쌍을 본다."""
-    article, _ = article_of("vou_01_교육교부금")
-    picked, _ = select(cards_from(article), article, pairs=2)
+def test_unusable_response_falls_back_to_document_order():
+    """모델 출력을 못 쓰면 카드 순서대로 나눈다. 앞 문단부터 채운다 — 리드가 먼저다."""
+    picked, plan, report, _ = run_outline({}, paragraphs=2)
     ids = [c.fact_id for c in picked.cards]
-    half = len(ids) // 2
-
-    _, plan, _, _ = run_outline(
-        {
-            "intro": {"fact_ids": ids[:1]},
-            "beats": [
-                # 첫 beat이 두 번째 beat의 카드를 묻는다고 선언한다.
-                {"fact_ids": ids[:half], "asks_about": [ids[-1]]},
-                {"fact_ids": ids[half:], "asks_about": ids[half:]},
-            ],
-        },
-        pairs=2,
-    )
-    assert plan["beats"][0]["asks_about"] == plan["beats"][0]["fact_ids"]
-    assert ids[-1] not in plan["beats"][0]["asks_about"]
+    assert placed_ids(plan) == ids
+    assert plan["paragraphs"][0]["fact_ids"][0] == ids[0]
+    assert report.paragraph_count_fixed == (0, 2)
 
 
 def test_prompt_shows_cards_and_subheadings():
-    _, _, _, provider = run_outline({"intro": {}, "beats": []}, stem="vou_03_종말시계")
+    _, _, _, provider = run_outline({"paragraphs": []}, stem="vou_03_종말시계")
     prompt = provider.calls[0].prompt
     assert "[A01.F01]" in prompt
+    assert "문단 3개" in prompt
     assert provider.calls[0].json_mode
 
 
 def test_outline_records_model_and_prompt_version():
-    _, _, report, _ = run_outline({"intro": {}, "beats": []})
+    _, _, report, _ = run_outline({"paragraphs": []})
     assert report.model == "fake-p2b"
     assert report.prompt_digest
 
@@ -438,32 +398,27 @@ def test_outline_without_cards_fails_loudly():
 # ── P2c 커버리지 ──────────────────────────────────────────────────────
 
 
-def segment_declaring(fact_ids: list[str], *, headline_ids: list[str] | None = None) -> Segment:
+def segment_declaring(fact_ids: list[str], *, lead_ids: list[str] | None = None) -> Segment:
     turns = [
         Turn(
-            turn_uid="A01.T001",
+            turn_uid="A01.P02",
             article_ref="A01",
-            speaker="REPORTER",
-            role="ANSWER",
+            role="NEWS",
             origin="P3",
-            text="답변입니다.",
+            text="둘째 문단입니다.",
             fact_ids=fact_ids,
         )
     ]
-    if headline_ids:
+    if lead_ids:
         turns.insert(
             0,
             Turn(
-                turn_uid="A01.T000",
+                turn_uid="A01.P01",
                 article_ref="A01",
-                speaker="ANCHOR",
-                role="LEAD_Q",
+                role="NEWS",
                 origin="P3",
-                text="도입입니다.",
-                parts=BridgeParts(
-                    headline=Part(text="헤드라인", origin="P3", fact_ids=headline_ids),
-                    question=Part(text="질문입니다?", origin="P3"),
-                ),
+                text="리드 문단입니다.",
+                fact_ids=lead_ids,
             ),
         )
     return Segment(segment_id="S01", article_ref="A01", order=1, topic_label="교부금", turns=turns)
@@ -502,11 +457,11 @@ def test_phantom_reference_always_fails():
     assert not report.passed()
 
 
-def test_headline_part_fact_ids_count_as_used():
-    """BRIDGE_Q는 턴 하나이되 part마다 생성 주체가 다르다. part 선언도 봐야 한다."""
+def test_every_paragraph_counts_toward_coverage():
+    """리드 문단의 선언도 사용으로 센다."""
     report = coverage(
         three_cards(),
-        segment_declaring(["A01.F02", "A01.F03"], headline_ids=["A01.F01"]),
+        segment_declaring(["A01.F02", "A01.F03"], lead_ids=["A01.F01"]),
     )
     assert report.missing == []
     assert report.passed()
@@ -524,3 +479,32 @@ def test_coverage_summary_reads_cleanly():
     report = coverage(three_cards(), segment_declaring(["A01.F01"]))
     assert "recall 33%" in report.summary()
     assert "누락 2장" in report.summary()
+
+
+# ── 리드는 점수와 무관하게 (실측: 그로우쿠 2026-11-26) ────────────────
+
+
+def test_lead_card_is_selected_even_when_salience_ranks_it_low():
+    """salience 상위 6장에 "내년 1학기부터 도입" 리드가 빠졌다. 두괄식 뉴스의 첫 문장은 소식 그 자체다."""
+    article, _ = article_of("vou_01_교육교부금")
+    units = [
+        u.model_copy(update={"salience": 0.0 if u.order == 1 else 1.0 - u.order / 100})
+        for u in article.units
+    ]
+    article = article.model_copy(update={"units": units})
+    picked, report = select(cards_from(article), article, paragraphs=1)
+    assert report.lead == ["A01.F01"]
+    assert "A01.F01" in [c.fact_id for c in picked.cards]
+
+
+def test_lead_card_is_moved_to_the_first_paragraph():
+    article, _ = article_of("vou_01_교육교부금")
+    picked, _ = select(cards_from(article), article, paragraphs=2)
+    ids = [c.fact_id for c in picked.cards]
+    payload = {"paragraphs": [{"fact_ids": ids[1:3]}, {"fact_ids": [ids[0], *ids[3:]]}]}
+    provider = FakeProvider(response=json.dumps(payload, ensure_ascii=False))
+    plan, report = outline(picked, 2, provider, title=article.title, lead=["A01.F01"])
+    assert plan["paragraphs"][0]["fact_ids"][0] == "A01.F01"
+    assert "A01.F01" not in plan["paragraphs"][1]["fact_ids"]
+    assert report.lead_moved == ["A01.F01"]
+    assert sorted(placed_ids(plan)) == sorted(ids)

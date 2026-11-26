@@ -25,9 +25,7 @@ class StageVersions(BaseModel):
     p1_model: str | None = None
     p2_model: str | None = None
     p3_model: str | None = None
-    p4b_model: str | None = None
     j1_model: str | None = None
-    j2_model: str | None = None
     prompt_hashes: dict[str, str] = Field(default_factory=dict)
     code_version: str | None = None
 

@@ -1,0 +1,59 @@
+{
+  "_source": "episodes/vou_demo_3articles/script.json (VOU 수기 데모, 2026-11-24) — 클립 구성과 묵음만. 본문·실명은 옮기지 않는다.",
+  "pause_ms": {
+    "after_opening": 900,
+    "within_article": 500,
+    "between_articles": 1000,
+    "before_closing": 1000
+  },
+  "clips": [
+    {
+      "id": "01_opening",
+      "kind": "OPENING",
+      "article": null,
+      "pause_after_ms": 900
+    },
+    {
+      "id": "02_a1_lead",
+      "kind": "BODY",
+      "article": "A1",
+      "pause_after_ms": 500
+    },
+    {
+      "id": "03_a1_detail",
+      "kind": "BODY",
+      "article": "A1",
+      "pause_after_ms": 1000
+    },
+    {
+      "id": "04_a2_lead",
+      "kind": "BODY",
+      "article": "A2",
+      "pause_after_ms": 500
+    },
+    {
+      "id": "05_a2_detail",
+      "kind": "BODY",
+      "article": "A2",
+      "pause_after_ms": 1000
+    },
+    {
+      "id": "06_a3_lead",
+      "kind": "BODY",
+      "article": "A3",
+      "pause_after_ms": 500
+    },
+    {
+      "id": "07_a3_detail",
+      "kind": "BODY",
+      "article": "A3",
+      "pause_after_ms": 1000
+    },
+    {
+      "id": "08_closing",
+      "kind": "CLOSING",
+      "article": null,
+      "pause_after_ms": 0
+    }
+  ]
+}

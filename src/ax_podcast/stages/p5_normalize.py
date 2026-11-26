@@ -36,7 +36,7 @@ from __future__ import annotations
 
 import re
 
-from ..contracts import EpisodeScript, Segment, Turn
+from ..contracts import EpisodeScript, Turn
 from ..text.korean_numbers import NATIVE_COUNTERS, SINO_DIGITS, read_number, sino
 
 #: 값 보존 비교에서 무시하는 문자. P5b가 건드려도 되는 범위가 이것뿐이다.
@@ -211,6 +211,10 @@ KOREAN_PAREN = re.compile(r"(?<=[가-힣])\s*\([^)]{1,30}\)")
 #: `18조`, `9천억`, `1만`, `1700만` — 숫자 + 큰 수 단위.
 MAGNITUDE = re.compile(r"(\d[\d,]*)\s*(천|만|억|조)")
 
+#: `32대 32`, `64대 61` — 점수·대비. 앞의 `대` 를 고유어 조사(`차 두 대`)로 읽으면
+#: `서른두 대 삼십이` 가 된다. 양쪽 다 한자어로 읽는다 (실기사: 농구 플레이오프).
+SCORE = re.compile(r"(\d+)\s*대\s*(\d+)(?![\d.])")
+
 #: 숫자 + 조사.
 NUMBER_COUNTER = re.compile(
     r"(\d[\d,]*(?:\.\d+)?)\s*(" + "|".join(re.escape(c) for c in COUNTERS) + r")"
@@ -260,6 +264,7 @@ def normalize_numbers(text: str) -> str:
     text = RANGE.sub("에서 ", text)
     text = _read_units(text)
     text = MAGNITUDE.sub(lambda m: _read_magnitude(m), text)
+    text = SCORE.sub(lambda m: f"{sino(int(m.group(1)))} 대 {sino(int(m.group(2)))}", text)
     text = NUMBER_COUNTER.sub(lambda m: _read_counted(m), text)
     # 약어를 맨숫자보다 먼저 읽는다. 나중에 돌리면 `GDDR7` 의 7이 먼저 한글이 되어
     # 약어 패턴에서 빠진다.
@@ -283,7 +288,7 @@ def _read_magnitude(match: re.Match[str]) -> str:
     return sino(int(number) * MAGNITUDES[unit])
 
 
-def _cut_opener(match: "re.Match[str]") -> str:
+def _cut_opener(match: re.Match[str]) -> str:
     """`네, ` → `네. ` — 끌지 말고 끊는다.
 
     치환 문자열에 역참조를 쓰지 않고 함수로 둔다. 이스케이프가 한 번 꼬이면
@@ -358,6 +363,10 @@ def _read_counted(match: re.Match[str]) -> str:
     number, counter = match.group(1), match.group(2)
     if counter == "월" and number.isdigit() and 1 <= int(number) <= 12:
         reading = read_month(int(number))
+    elif counter == "분":
+        # 숫자로 쓴 `분` 은 뉴스에서 거의 언제나 시간이다 (`경기 종료 2분 전`, `40분 풀타임`).
+        # 사람 높임(`세 분`)은 숫자로 쓰는 일이 드물다. 그래서 한자어로 읽는다.
+        reading = read_number(number, None)
     else:
         reading = read_number(number, counter)
     joiner = "" if counter in ATTACHED_COUNTERS else " "
@@ -427,24 +436,40 @@ def check_value_preserved(before: str, after: str) -> bool:
 
 
 def normalize_turn(turn: Turn) -> Turn:
-    """턴 하나. parts는 건드리지 않는다 — 검증 기록은 원문에 붙어 있어야 한다.
+    """턴 하나. `text` 만 읽기용으로 바꾸고 검증 표시는 그대로 둔다.
 
-    `text` 만 읽기용으로 바꾼다. parts 의 원문이 남아 있어야 사람이 검토 화면에서
-    무엇이 판정됐는지 볼 수 있고, J1·J2 통과 기록이 가리키는 문자열도 그쪽이다.
+    J1 판정·L3 원문 대조가 가리키는 문자열은 P4 산출물(`p4/episode_merged.json`)에
+    남아 있다. 이 출력은 TTS 입력이지 검증 기록이 아니다.
     """
     return turn.model_copy(update={"text": normalize_numbers(turn.text)})
 
 
-def normalize(script: EpisodeScript) -> EpisodeScript:
+def apply_reading_rules(text: str, rules: dict[str, str] | None) -> str:
+    """방송국 고유명사 읽기 (`Grow-KHU` → `그로우쿠`). 긴 표기부터 바꾼다.
+
+    규칙으로 읽을 수 없는 이름은 방송국에 확인한 읽기를 config 에 둔다
+    (`station.reading_rules`). 숫자·약어 변환보다 **먼저** 적용한다 — 나중에 하면
+    `Grow-KHU` 가 `Grow-케이에이치유` 로 이미 망가져 있다.
+    """
+    for written in sorted(rules or {}, key=len, reverse=True):
+        text = text.replace(written, rules[written])  # type: ignore[index]
+    return text
+
+
+def normalize(script: EpisodeScript, *, reading_rules: dict[str, str] | None = None) -> EpisodeScript:
     """P5 — 에피소드 전체를 TTS 입력 형태로 바꾼다."""
+
+    def turn(t: Turn) -> Turn:
+        if reading_rules:
+            t = t.model_copy(update={"text": apply_reading_rules(t.text, reading_rules)})
+        return normalize_turn(t)
+
     return script.model_copy(
         update={
-            "opening": [normalize_turn(t) for t in script.opening],
-            "segments": [_normalize_segment(s) for s in script.segments],
-            "closing": [normalize_turn(t) for t in script.closing],
+            "opening": [turn(t) for t in script.opening],
+            "segments": [
+                s.model_copy(update={"turns": [turn(t) for t in s.turns]}) for s in script.segments
+            ],
+            "closing": [turn(t) for t in script.closing],
         }
     )
-
-
-def _normalize_segment(segment: Segment) -> Segment:
-    return segment.model_copy(update={"turns": [normalize_turn(t) for t in segment.turns]})

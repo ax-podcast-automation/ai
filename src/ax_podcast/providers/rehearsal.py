@@ -30,23 +30,20 @@ from .base import LLMRequest, LLMResponse
 MARKERS = (
     ("p1", "팩트카드를 만듭니다"),
     ("p2b", "진행 순서를 설계합니다"),
-    ("p3_rewrite", "문제 부분을 고칩니다"),
-    ("p3", "대담 대본을 씁니다"),
-    ("p4b", "잇는 말을 쓰십시오"),
+    ("p3_mono_fix", "지적된 문단을 고칩니다"),
+    ("p3_mono", "낭독 원고를 씁니다"),
     ("j1", "검증 대상"),
-    ("j2_gate", "두 자료만 보고 쓴 문장인지"),
-    ("j2_naturalness", "라디오로 들었을 때"),
     ("p5b", "소리 나는 대로"),
 )
 
 UNIT_LINE = re.compile(r"^\[([A-Z]\d{2,}\.U\d{3,})\]\s*(.+)$", re.MULTILINE)
 CARD_HEAD = re.compile(r"^\[([A-Z]\d{2,}\.F\d{2,})\]\s*\((FACT|OPINION)\)(.*)$", re.MULTILINE)
 PAIR_COUNT = re.compile(r"정확히\s*(\d+)개를 만드십시오")
-#: 초안은 `번갈아 N쌍`, 재작성은 `쌍은 정확히 N개를 유지` 로 적혀 있다.
-PAIR_COUNT_P3 = re.compile(r"번갈아\s*(\d+)쌍|쌍은 정확히\s*(\d+)개를 유지")
-BEAT_FACTS = re.compile(r"설명할 카드:\s*(.+)")
+#: P3 진행 계획의 한 문단: `A01.P01 (리드)` 다음 줄 `  전할 카드: …`
+PLAN_PARAGRAPH = re.compile(r"^([A-Z]\d{2,}\.P\d{2,})[^\n]*\n\s+전할 카드:\s*(.+)$", re.MULTILINE)
+#: 문단 재작성 프롬프트의 고칠 문단: `[고칠 문단 A01.P02] 카드: …`
+FIX_TARGET = re.compile(r"^\[고칠 문단 ([A-Z]\d{2,}\.P\d{2,})\]\s*카드:\s*(.*)$", re.MULTILINE)
 TITLE = re.compile(r"^제목:\s*(.+)$", re.MULTILINE)
-TOPIC_LABEL = re.compile(r"\[다음 소식의 이름\]\s*\n(.+)")
 
 #: 카드를 몇 장까지 만들 것인가. 실제 P1은 기사 길이에 따라 더 만든다.
 MAX_CARDS = 8
@@ -57,9 +54,8 @@ class RehearsalProvider:
 
     name = "rehearsal"
 
-    def __init__(self, model: str = "rehearsal", *, naturalness: int = 3) -> None:
+    def __init__(self, model: str = "rehearsal") -> None:
         self.model = model
-        self._naturalness = naturalness
         self.calls: list[LLMRequest] = []
 
     def complete(self, req: LLMRequest) -> LLMResponse:
@@ -94,80 +90,44 @@ class RehearsalProvider:
         return _json({"cards": cards})
 
     def _p2b(self, prompt: str) -> str:
+        """카드를 순서대로 문단에 나눈다. 앞 문단부터 채운다 — 첫 문단이 리드다."""
         fact_ids = [m[0] for m in CARD_HEAD.findall(prompt)]
-        pairs = int(match[1]) if (match := PAIR_COUNT.search(prompt)) else 2
-        beats = []
-        for index in range(pairs):
-            chunk = fact_ids[index::pairs] or fact_ids[:1]
-            beats.append(
-                {
-                    "beat_id": f"B{index + 1:02d}",
-                    "fact_ids": chunk,
-                    "asks_about": chunk[:1],
-                    "focus": "",
-                }
+        count = int(match[1]) if (match := PAIR_COUNT.search(prompt)) else 2
+        count = max(1, min(count, len(fact_ids) or 1))
+        size, extra = divmod(len(fact_ids), count)
+        paragraphs, start = [], 0
+        for index in range(count):
+            end = start + size + (1 if index < extra else 0)
+            paragraphs.append(
+                {"paragraph_id": f"P{index + 1:02d}", "fact_ids": fact_ids[start:end], "focus": ""}
             )
-        return _json(
-            {
-                "topic_label": _label_from_title(prompt),
-                "intro": {"fact_ids": fact_ids[:1], "focus": ""},
-                "beats": beats,
-            }
-        )
+            start = end
+        return _json({"topic_label": _label_from_title(prompt), "paragraphs": paragraphs})
 
-    def _p3(self, prompt: str) -> str:
-        """카드 문장을 그대로 답변에 넣는다.
+    def _p3_mono(self, prompt: str) -> str:
+        """계획의 카드 문장을 그대로 이어 붙여 문단을 만든다.
 
         방송체 변환을 하지 않는다 — 리허설이 할 수 있는 일이 아니고, 그걸 하는 척하면
         P3 품질을 평가했다고 착각하게 된다. 숫자·단위는 원문 그대로 남으므로
         P5a 검증에는 오히려 이쪽이 낫다.
         """
-        cards = {m[0]: m[2].strip() or "" for m in CARD_HEAD.findall(prompt)}
         texts = _card_texts(prompt)
-        beats = BEAT_FACTS.findall(prompt)
-        pairs = len(beats) or 2
-        if match := PAIR_COUNT_P3.search(prompt):
-            pairs = int(match.group(1) or match.group(2))
+        paragraphs = []
+        for pid, ids_line in PLAN_PARAGRAPH.findall(prompt):
+            ids = _ids_in(ids_line)
+            body = " ".join(texts.get(fid, "") for fid in ids).strip()
+            paragraphs.append({"id": pid, "text": body, "fact_ids": ids})
+        return _json({"paragraphs": paragraphs})
 
-        first = next(iter(texts.values()), "오늘의 소식입니다.")
-        out: dict = {
-            "headline": {"text": first, "fact_ids": list(texts)[:1] or []},
-            "question": {"text": "구체적으로 어떤 내용입니까?", "premise_fact_ids": []},
-            "pairs": [],
-        }
-        all_ids = list(texts)
-        for index in range(pairs):
-            if index < len(beats):
-                ids = _ids_in(beats[index])
-            else:
-                # 재작성 프롬프트에는 진행 계획이 없다. 카드를 고르게 나눈다.
-                ids = all_ids[index::pairs] or all_ids[:1]
-            body = " ".join(texts.get(fid, "") for fid in ids).strip() or first
-            out["pairs"].append(
-                {
-                    "beat_id": f"B{index + 1:02d}",
-                    "answer": {"text": body, "fact_ids": ids},
-                    "followup": None
-                    if index == 0
-                    else {"text": "그렇다면 어떻게 진행됩니까?", "premise_fact_ids": []},
-                }
-            )
-        _ = cards
-        return _json(out)
-
-    def _p3_rewrite(self, prompt: str) -> str:
-        """재작성은 초안과 같은 형식이다. 리허설에서는 같은 것을 돌려준다."""
-        return self._p3(prompt)
-
-    def _p4b(self, prompt: str) -> str:
-        label = match[1].strip() if (match := TOPIC_LABEL.search(prompt)) else "다음"
-        return _json(
-            {
-                "recap": "말씀 잘 들었습니다.",
-                "bridge": f"한편 {label} 소식도 들어와 있습니다.",
-                "relation": "shift",
-            }
-        )
+    def _p3_mono_fix(self, prompt: str) -> str:
+        """지적된 문단을 카드 문장으로 다시 만든다. 리허설에서는 초안과 같은 방식이다."""
+        texts = _card_texts(prompt)
+        paragraphs = []
+        for pid, ids_line in FIX_TARGET.findall(prompt):
+            ids = _ids_in(ids_line)
+            body = " ".join(texts.get(fid, "") for fid in ids).strip()
+            paragraphs.append({"id": pid, "text": body, "fact_ids": ids})
+        return _json({"paragraphs": paragraphs})
 
     def _j1(self, prompt: str) -> str:
         _ = prompt
@@ -179,14 +139,6 @@ class RehearsalProvider:
                 ]
             }
         )
-
-    def _j2_gate(self, prompt: str) -> str:
-        _ = prompt
-        return _json({"verdict": "PASS", "span": "", "explanation": "리허설 — 판정 없음"})
-
-    def _j2_naturalness(self, prompt: str) -> str:
-        _ = prompt
-        return _json({"score": self._naturalness, "comment": "리허설 — 점수 없음"})
 
     def _p5b(self, prompt: str) -> str:
         """구두점을 건드리지 않는다. 바꾸지 않는 것이 기본값이다."""

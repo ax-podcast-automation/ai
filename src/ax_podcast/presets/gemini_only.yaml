@@ -2,32 +2,29 @@ gates:
   asymmetric_resample: false
   intro_strict: true
 length:
-  facts_per_pair: 2.0
-  max_pairs: 4
-  min_pairs: 2
+  facts_per_paragraph: 2.0
+  max_paragraphs: 3
+  min_paragraphs: 1
   target_seconds:
-  - 420
-  - 600
+  - 150
+  - 210
 # Anthropic 키 없이 돌릴 때 쓴다. 심판을 같은 벤더로 두는 것은 차선이다 —
-# default.yaml 이 j1/j2 를 Anthropic 으로 두는 이유는 생성자와 심판을 **벤더까지**
+# default.yaml 이 j1 을 Anthropic 으로 두는 이유는 생성자와 심판을 **벤더까지**
 # 분리하기 위해서다. 여기서는 모델 계열을 갈라(pro ↔ flash) 최소 조건만 지킨다.
-# DISTINCT_PAIRS = (p3, j1), (p4b, j2) 를 반드시 만족해야 한다.
+# DISTINCT_PAIRS = (p3, j1) 을 반드시 만족해야 한다.
 #
 # gemini-2.5-* 는 신규 사용자에게 차단됐다(404 NOT_FOUND). 아래 조합은
 # r_20261003T0011_22c2 이 실제로 쓴 것과 같다.
 models:
   j1: gemini:gemini-3.8-flash
-  j2: gemini:gemini-3.1-pro-preview
   p1: gemini:gemini-3.1-pro-preview
   p2b: gemini:gemini-3.1-pro-preview
   p3: gemini:gemini-3.1-pro-preview
-  p4b: gemini:gemini-3.8-flash
   p5b: gemini:gemini-3.8-flash
 program_name: 둥실둥실
 retry:
   abstain_resample: 3
-  j1_rewrite: 3
-  j2_bridge: 3
+  paragraph_fix: 2
 runs_dir: runs
 salience:
   checkpoint: null
@@ -48,18 +45,17 @@ tts:
   ref_channels: 1
   ref_sample_rate: 16000
   ref_texts:
-    ANCHOR: >-
+    ANNOUNCER: >-
       우선 당시 기사 작성 과정에 있던 관련 담당자들은 업무에서 배제했고 이 시기에
       다른 기사에 문제가 없는지도 검증에 들어갔습니다 왜곡된 보도를 하게 된 점
       시청자 여러분께 사과드립니다 저희 제이티비씨는 언론 본연의 사명을 지키기
       위해 최선의 노력을 다하겠습니다
-    REPORTER: >-
-      재판에 넘겨졌습니다 황정음 측은 재판 과정에서 공소사실을 모두 인정했습니다
-      가지급금 형태로 꺼내 썼던 회삿돈을 지난 오월 삼십일과 유월 오일 두 차례 걸쳐
-      모두 변제했다고 밝혔습니다 검찰은 정상관계를 참작해 형을 정했다고 밝혔습니다
   target_lufs: -19.0
-  turn_pause_ms: 800
+  pause_ms:
+    after_opening: 900
+    within_article: 500
+    between_articles: 1000
+    before_closing: 1000
   voices:
-    ANCHOR: refs/anchor.wav
-    REPORTER: refs/reporter.wav
+    ANNOUNCER: refs/anchor.wav
   x_vector_only_mode: false

@@ -42,13 +42,17 @@ def build(spec: str | dict) -> LLMProvider:
 class StageProviders:
     """파이프라인이 들고 다니는 단계별 provider 묶음."""
 
-    def __init__(self, mapping: dict[str, str | dict]) -> None:
-        self._specs = mapping
-        self._cache: dict[str, LLMProvider] = {}
+    def __init__(self, mapping: dict[str, str | dict | LLMProvider]) -> None:
+        """값이 spec(문자열·dict)이면 처음 쓸 때 만든다. provider 인스턴스면 그대로 쓴다 —
+        테스트가 단계별로 적대적 provider 를 꽂는 자리다 (불변식 테스트)."""
+        self._specs = {k: v for k, v in mapping.items() if isinstance(v, (str, dict))}
+        self._cache: dict[str, LLMProvider] = {
+            k: v for k, v in mapping.items() if not isinstance(v, (str, dict))
+        }
 
     def for_stage(self, stage: str) -> LLMProvider:
         if stage not in self._cache:
-            if stage not in self._specs:
+            if stage not in self._specs:  # 인스턴스로 받은 단계는 이미 캐시에 있다
                 raise KeyError(f"config에 {stage} 모델 배치가 없습니다")
             self._cache[stage] = build(self._specs[stage])
         return self._cache[stage]
@@ -56,7 +60,7 @@ class StageProviders:
     def assert_distinct(self, *stages: str) -> None:
         """생성자와 심판이 같은 모델인지 확인한다.
 
-        J2 착수 전에 반드시 통과해야 한다. 같으면 검출률 숫자를 발표에 쓸 수 없다.
+        같으면 J1 판정 숫자를 발표에 쓸 수 없다.
         """
         seen: dict[str, str] = {}
         for s in stages:

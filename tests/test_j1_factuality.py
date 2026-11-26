@@ -21,10 +21,8 @@ import pytest
 
 from ax_podcast.config import GateConfig, RetryConfig
 from ax_podcast.contracts import (
-    BridgeParts,
     FactCard,
     FactSet,
-    Part,
     Segment,
     Turn,
 )
@@ -61,7 +59,7 @@ def answer(qid: str, verdict: str, **extra) -> dict:
     return {"question_id": qid, "verdict": verdict, "explanation": "설명", **extra}
 
 
-def response(*answers: dict, turn_uid: str = "A01.T001") -> str:
+def response(*answers: dict, turn_uid: str = "A01.P01") -> str:
     return json.dumps({"turn_uid": turn_uid, "answers": list(answers)}, ensure_ascii=False)
 
 
@@ -76,10 +74,9 @@ def answer_turn(text: str, *, fact_ids: list[str] | None = None) -> Segment:
         topic_label="교부금",
         turns=[
             Turn(
-                turn_uid="A01.T001",
+                turn_uid="A01.P01",
                 article_ref="A01",
-                speaker="REPORTER",
-                role="ANSWER",
+                role="NEWS",
                 origin="P3",
                 text=text,
                 fact_ids=fact_ids or ["A01.F02"],
@@ -106,7 +103,6 @@ def test_template_turns_are_not_judged():
         turns=[
             Turn(
                 turn_uid="X.OPEN.1",
-                speaker="ANCHOR",
                 role="OPENING",
                 origin="template",
                 verified_by="code",
@@ -115,7 +111,7 @@ def test_template_turns_are_not_judged():
             answer_turn("황 사무총장은 투자가 필요하다고 말했습니다.").turns[0],
         ],
     )
-    assert [t.turn_uid for t in j1.targets(segment)] == ["A01.T001"]
+    assert [t.turn_uid for t in j1.targets(segment)] == ["A01.P01"]
 
 
 def test_already_verified_turns_are_skipped():
@@ -127,44 +123,28 @@ def test_already_verified_turns_are_skipped():
     assert j1.targets(segment) == []
 
 
-def test_j1_sees_only_p3_parts_of_a_bridge_turn():
-    """BRIDGE_Q 는 part마다 생성 주체가 다르다. P4b의 recap/bridge 는 J2 소관이다."""
-    turn = Turn(
-        turn_uid="A01.T001",
-        article_ref="A01",
-        speaker="ANCHOR",
-        role="BRIDGE_Q",
-        origin="P3",
-        text="",
-        parts=BridgeParts(
-            recap=Part(text="앞서 말씀하신 대로입니다.", origin="P4b"),
-            bridge=Part(text="한편 교부금 소식입니다.", origin="P4b"),
-            headline=Part(text="개편이 검토되고 있습니다.", origin="P3", fact_ids=["A01.F01"]),
-            question=Part(text="어떤 방식입니까?", origin="P3"),
-        ),
-    )
-    text = j1.judged_text(turn)
-    assert "개편이 검토되고 있습니다." in text
-    assert "어떤 방식입니까?" in text
-    assert "한편" not in text, "P4b가 만든 문장은 J2가 본다"
+def test_j1_sees_the_paragraph_text():
+    turn = answer_turn("개편이 검토되고 있습니다.").turns[0]
+    assert j1.judged_text(turn) == "개편이 검토되고 있습니다."
 
 
-def test_declared_ids_include_the_headline_part():
-    """인트로 근거는 headline part가 들고 있다. 이게 있어야 intro_strict 를 켤 수 있다."""
-    turn = Turn(
-        turn_uid="A01.T001",
-        article_ref="A01",
-        speaker="ANCHOR",
-        role="LEAD_Q",
-        origin="P3",
-        text="",
-        premise_fact_ids=["A01.F02"],
-        parts=BridgeParts(
-            headline=Part(text="개편입니다.", origin="P3", fact_ids=["A01.F01"]),
-            question=Part(text="어떻습니까?", origin="P3"),
-        ),
-    )
+def test_declared_ids_are_the_paragraph_cards():
+    turn = answer_turn("개편입니다.", fact_ids=["A01.F02", "A01.F01", "A01.F02"]).turns[0]
     assert j1.declared_ids(turn) == ["A01.F02", "A01.F01"]
+
+
+def test_only_unverified_paragraphs_are_judged():
+    """문단 재작성(L1) 뒤 다시 부르면 바뀐 문단만 판정된다 — 통과한 문단은 표시가 있다."""
+    segment = answer_turn("투자가 필요하다는 지적이 나옵니다.")
+    segment.turns[0] = segment.turns[0].model_copy(update={"verified_by": "J1"})
+    segment.turns.append(
+        Turn(turn_uid="A01.P02", article_ref="A01", role="NEWS", origin="P3",
+             text="정부는 개편을 검토하고 있습니다.", fact_ids=["A01.F01"])
+    )
+    provider = FakeProvider(response=response(*ALL_PASS))
+    judge(segment, provider)
+    assert len(provider.calls) == 1
+    assert "정부는 개편을 검토하고 있습니다." in provider.calls[0].prompt
 
 
 # ── 캐싱 — 비용이 여기서 결정된다 ────────────────────────────────────
@@ -175,10 +155,9 @@ def test_rubric_and_cards_are_one_shared_prefix():
     segment = answer_turn("황 사무총장은 투자가 필요하다고 말했습니다.")
     segment.turns.append(
         Turn(
-            turn_uid="A01.T002",
+            turn_uid="A01.P02",
             article_ref="A01",
-            speaker="ANCHOR",
-            role="FOLLOWUP_Q",
+            role="NEWS",
             origin="P3",
             text="그렇다면 언제 시행됩니까?",
         )
@@ -191,7 +170,7 @@ def test_rubric_and_cards_are_one_shared_prefix():
     prefix = provider.calls[0].cache_prefix
     assert "【 Q1 】" in prefix and "A01.F01" in prefix
     # 턴은 가변부에 있어야 한다.
-    assert "A01.T002" not in prefix
+    assert "A01.P02" not in prefix
 
 
 def test_turn_text_goes_in_the_volatile_part():
@@ -320,7 +299,7 @@ def test_abstain_triggers_a_resample_and_majority_wins():
     )
     assert len(provider.calls) == 3
     assert verdict.turns[0].answers[0].verdict == "PASS"
-    assert report.resampled_turns == ["A01.T001"]
+    assert report.resampled_turns == ["A01.P01"]
     assert report.passed()
 
 
@@ -379,75 +358,8 @@ def test_subtype_on_q1_is_dropped():
 # ── tier — intro_strict ──────────────────────────────────────────────
 
 
-def intro_segment() -> Segment:
-    return Segment(
-        segment_id="S01",
-        article_ref="A01",
-        order=1,
-        topic_label="교부금",
-        turns=[
-            Turn(
-                turn_uid="A01.T001",
-                article_ref="A01",
-                speaker="ANCHOR",
-                role="LEAD_Q",
-                origin="P3",
-                text="",
-                parts=BridgeParts(
-                    headline=Part(
-                        text="정부가 개편하기로 했습니다.", origin="P3", fact_ids=["A01.F01"]
-                    ),
-                    question=Part(text="어떤 방식입니까?", origin="P3"),
-                ),
-            )
-        ],
-    )
-
-
-INTRO_VIOLATION = (
-    answer("Q1", "VIOLATION", span="개편하기로 했습니다"),
-    answer("Q2", "PASS"),
-    answer("Q3", "PASS"),
-)
-
-
-def test_intro_strict_true_gates_the_intro():
-    """선언이 항상 있으므로 인트로도 critical 이다 (docs/README.md 8번)."""
-    _, report = judge(
-        intro_segment(),
-        FakeProvider(response=response(*INTRO_VIOLATION)),
-        gates=GateConfig(intro_strict=True),
-    )
-    assert not report.passed()
-    assert report.report_tier_turns == []
-
-
-def test_intro_strict_false_still_judges_but_does_not_gate():
-    """판정 자체는 계속 돌린다 — true 로 바꿨을 때 몇 건 걸릴지 미리 알기 위해서다."""
-    verdict, report = judge(
-        intro_segment(),
-        FakeProvider(response=response(*INTRO_VIOLATION)),
-        gates=GateConfig(intro_strict=False),
-    )
-    assert report.passed(), "게이트에서 빠져야 한다"
-    assert verdict.turns[0].failed(), "판정은 남아야 한다"
-    assert report.report_tier_turns == ["A01.T001"]
-    assert report.would_fail_if_strict == ["A01.T001"], "발표에 넣을 before/after 숫자다"
-
-
-def test_strict_reading_differs_from_the_gate():
-    """ArticleVerdict.passed() 는 모든 턴을 critical 로 보는 엄격한 읽기다."""
-    verdict, report = judge(
-        intro_segment(),
-        FakeProvider(response=response(*INTRO_VIOLATION)),
-        gates=GateConfig(intro_strict=False),
-    )
-    assert not verdict.passed()
-    assert report.passed()
-
-
-def test_answer_turns_are_always_critical():
-    """리포터 답변은 tier 와 무관하게 게이트 대상이다."""
+def test_every_paragraph_is_critical():
+    """낭독에는 인트로 역할이 없다. `intro_strict` 와 무관하게 모든 문단이 게이트 대상이다."""
     _, report = judge(
         answer_turn("이번 조치는 실효성이 부족합니다."),
         FakeProvider(
@@ -511,21 +423,11 @@ def test_rejected_violations_are_not_sent_to_rewrite():
     assert j1.violations_from(verdict) == []
 
 
-def test_report_tier_turns_can_be_excluded_from_rewrite():
-    verdict, report = judge(
-        intro_segment(),
-        FakeProvider(response=response(*INTRO_VIOLATION)),
-        gates=GateConfig(intro_strict=False),
-    )
-    assert j1.violations_from(verdict, skip=report.report_tier_turns) == []
-    assert len(j1.violations_from(verdict)) == 1
-
-
-# ── mark_verified — J2 범위를 정한다 ─────────────────────────────────
+# ── mark_verified — 다시 판정할 범위를 정한다 ─────────────────────────────────
 
 
 def test_passing_turns_are_marked_verified():
-    """이게 없으면 J2가 P3 문장까지 판정해서 같은 문장에 다른 판정이 붙는다."""
+    """이게 없으면 L1 뒤 재판정이 통과한 문단까지 다시 본다."""
     segment = answer_turn("투자가 필요하다는 지적이 나옵니다.")
     _, report = judge(segment, FakeProvider(response=response(*ALL_PASS)))
     marked = j1.mark_verified(segment, report)
@@ -550,24 +452,11 @@ def test_failing_turns_are_not_marked():
     assert marked.turns[0].verified_by is None
 
 
-def test_p3_parts_are_marked_but_p4b_parts_are_not():
-    """한 턴 안에서 headline 은 J1이, recap 은 J2가 본다 (architecture.md 3장)."""
-    segment = intro_segment()
-    segment.turns[0].parts.recap = Part(text="앞서 말씀하신 대로입니다.", origin="P4b")
-    _, report = judge(segment, FakeProvider(response=response(*ALL_PASS)))
-    parts = j1.mark_verified(segment, report).turns[0].parts
-
-    assert parts.headline.verified_by == "J1"
-    assert parts.question.verified_by == "J1"
-    assert parts.recap.verified_by is None, "P4b가 만든 것은 J2 소관이다"
-
-
 def test_template_turns_keep_their_code_verification():
     segment = answer_turn("투자가 필요하다는 지적이 나옵니다.")
     segment.turns.append(
         Turn(
             turn_uid="X.CLOSE.1",
-            speaker="ANCHOR",
             role="CLOSING",
             origin="template",
             verified_by="code",

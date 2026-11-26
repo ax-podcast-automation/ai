@@ -33,49 +33,49 @@ def body_of(stem: str) -> str:
 
 @pytest.mark.parametrize("path", ARTICLES, ids=lambda p: p.stem)
 def test_article_needs_compression_not_expansion(path: Path):
-    """모든 기사가 최대 꼭지 예산보다 길다.
+    """모든 기사가 최대 꼭지 예산(3문단)보다 길다.
 
     팩트가 부족해 지어낼 걱정이 아니라 무엇을 버릴지가 문제다.
     """
     body = parse(path.read_text(encoding="utf-8")).body
-    assert len(body) > budget.segment_chars(4)
+    assert len(body) > budget.segment_chars(budget.MAX_PARAGRAPHS)
 
 
 def test_compression_ratio_varies_widely():
-    """압축률이 기사마다 20%~70%로 갈린다. P2 선택의 난이도가 기사마다 다르다.
+    """압축률이 기사마다 크게 갈린다. P2 선택·L3 발췌의 난이도가 기사마다 다르다.
 
-    종말시계는 원문이 꼭지 예산의 2.5배다. 낭독만 8분으로, 목표 에피소드 전체보다 길다.
+    종말시계는 원문이 3문단 예산의 다섯 배다.
     """
-    budget_chars = budget.segment_chars(4)
+    budget_chars = budget.segment_chars(budget.MAX_PARAGRAPHS)
     ratios = {s: 1 - budget_chars / len(body_of(s)) for s in (PRESS_RELEASE + FIELD_REPORT)}
-    assert ratios["vou_01_교육교부금"] < 0.30
-    assert ratios["vou_03_종말시계"] > 0.60
-    assert max(ratios.values()) - min(ratios.values()) > 0.35
+    assert ratios["vou_01_교육교부금"] < 0.60
+    assert ratios["vou_03_종말시계"] > 0.75
+    assert max(ratios.values()) - min(ratios.values()) > 0.20
 
 
-def test_thick_articles_stay_in_target_by_capping():
-    """팩트가 많은 기사가 여러 건이어도 창 안에 머문다.
+@pytest.mark.parametrize("n", range(1, 7))
+def test_thick_articles_never_exceed_the_upper_bound(n: int):
+    """팩트가 많은 기사가 여러 건이어도 3분 30초를 넘지 않는다.
 
-    팩트 밀도는 4쌍을 요구하지만 에피소드 예산이 줄인다.
+    팩트 밀도는 3문단을 요구하지만 에피소드 예산이 줄인다.
     줄이는 건 내용 누락일 뿐이라 안전하다 (P2c가 recall로 잡는다).
     """
-    thick = 8
-    for n in (3, 4, 5, 6):
-        plan = budget.plan_episode([(f"A{i:02d}", thick) for i in range(1, n + 1)])
-        assert plan.in_target, f"{n}건이 창 밖: {plan.human_duration()}"
+    plan = budget.plan_episode([(f"A{i:02d}", 8) for i in range(1, n + 1)])
+    assert plan.seconds <= budget.TARGET_SECONDS[1], plan.human_duration()
 
 
 def test_cap_tightens_as_sources_grow():
-    assert budget.max_pairs_for_episode(3) == 4
-    assert budget.max_pairs_for_episode(4) == 3
-    assert budget.max_pairs_for_episode(6) == 2
+    assert budget.max_paragraphs_for_episode(2) == 3
+    assert budget.max_paragraphs_for_episode(3) == 2
+    assert budget.max_paragraphs_for_episode(4) == 1
+    assert budget.max_paragraphs_for_episode(6) == 1
 
 
 def test_capping_is_reported_not_silent():
     """줄였으면 알린다. 조용히 깎으면 내용이 사라진 걸 아무도 모른다."""
-    plan = budget.plan_episode([(f"A{i:02d}", 8) for i in range(1, 5)])
-    assert len(plan.capped) == 4
-    assert all(s.capped_from == 4 and s.pairs == 3 for s in plan.capped)
+    plan = budget.plan_episode([(f"A{i:02d}", 8) for i in range(1, 4)])
+    assert len(plan.capped) == 3
+    assert all(s.capped_from == 3 and s.paragraphs == 2 for s in plan.capped)
     assert "줄여" in (plan.advice() or "")
 
 
@@ -130,14 +130,16 @@ def test_press_release_carries_publisher_relative_date():
 
 
 def test_field_report_uses_forbidden_relative_expressions():
-    """취재 기사에 `이날`, `현재` 가 나온다.
+    """취재 기사에 `이날` 이 나온다.
 
     기사 독자에게는 명확하지만 청취자는 어느 날인지 모른다.
     P1이 절대 날짜로 정규화해야 하고, 코드가 본문 통과를 막는다.
+
+    같은 기사의 `현재` ("현재 자정 85초 전", "현재 상황을")는 날짜가 아니라 걸리지 않는다 (D5).
     """
     hits = find_forbidden_relative(body_of("vou_03_종말시계"))
     assert "이날" in hits
-    assert "현재" in hits
+    assert "현재" not in hits
 
 
 @pytest.mark.parametrize("stem", PRESS_RELEASE)

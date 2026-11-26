@@ -1,113 +1,72 @@
-"""P3 / P4 — 대본.
+"""P3 / P4 — 대본. 아나운서 1인 낭독.
 
-핵심 설계 두 가지.
+꼭지(Segment) = 기사 한 건 = NEWS 문단 1~3개. 첫 문단이 리드다.
+기사 사이 전환 멘트와 오프닝·클로징은 P4 가 config 의 고정 문구로 넣는다.
 
-1. BRIDGE_Q는 턴 하나이되 parts가 넷이고, part마다 생성 주체가 다르다.
-     recap / bridge     → P4b 가 만들고 J2 가 검증  (직전 턴 + 다음 기사 이름만 봄)
-     headline / question → P3  가 만들고 J1 이 검증  (그 기사 팩트카드를 봄)
-   레퍼런스의 턴 구조(청취자가 듣는 4파트 흐름)와
-   p4_merge.md 3장의 검증 소관 분리를 동시에 지키기 위한 구조다.
+검증 소관은 문단(Turn)마다 `origin` / `verified_by` 로 갈린다.
 
-2. `text`는 LLM이 아니라 코드가 parts를 이어 붙여 만든다.
-   구조 검증과 최종 문장이 어긋날 여지를 없앤다.
+    origin   verified_by
+    P3       J1      LLM 원고. J1 이 문단 단위로 판정했다 (L0~L2)
+    P0       code    원문 발췌. 원문 부분문자열 대조를 코드가 통과시켰다 (L3)
+    template code    고정 문구
+
+2인 대담 계약(BridgeParts, 질문–답변 쌍)은 태그 `dialogue-v1` 에 있다.
+설계: docs/pipeline/monologue_and_coverage.md §2-3.
 """
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field
 
-from .common import BridgeRelation, Origin, Speaker, TurnRole, VerifiedBy
-
-
-class Part(BaseModel):
-    """턴을 구성하는 조각 하나. 생성 주체와 검증 주체를 각자 갖는다."""
-
-    text: str
-    origin: Origin
-    verified_by: VerifiedBy = None
-    fact_ids: list[str] = Field(default_factory=list)
-
-
-class BridgeParts(BaseModel):
-    """LEAD_Q / BRIDGE_Q 의 내부 구조.
-
-    LEAD_Q(첫 꼭지)는 이전 꼭지가 없으므로 recap/bridge가 None이다.
-    """
-
-    recap: Part | None = Field(
-        default=None,
-        description="직전 꼭지 마무리 한 문장. 직전 기자 답변에 실제 나온 내용만 허용",
-    )
-    bridge: Part | None = Field(
-        default=None, description="전환 문장. 두 꼭지 사이 인과관계를 주장하지 않는다"
-    )
-    relation: BridgeRelation | None = None
-    headline: Part = Field(description="새 꼭지 헤드라인. fact_ids 필수")
-    question: Part = Field(description="첫 질문")
-
-    @model_validator(mode="after")
-    def _check(self) -> BridgeParts:
-        if not self.headline.fact_ids:
-            raise ValueError("headline은 근거 fact_ids를 가져야 한다")
-        return self
+from .common import Level, Origin, Speaker, TurnRole, VerifiedBy
 
 
 class Turn(BaseModel):
+    """낭독 단위 하나 — 기사 문단, 전환 멘트, 오프닝, 클로징."""
+
     turn_uid: str = Field(
-        description="A01.T001 / X.BR.A01-A03 / X.OPEN.1 — 영구 불변. "
-        "재생성해도 바뀌지 않아야 재시도 이력과 사람 라벨이 어긋나지 않는다"
+        description="A01.P01 (기사 문단) / X.TR.A01 (전환) / X.OPEN.1 / X.CLOSE.1 — 영구 불변. "
+        "문단 재작성(L1)은 이 id 로 문단을 맞춘다. 위치로 맞추지 않는다"
     )
     article_ref: str | None = None
-    speaker: Speaker
+    speaker: Speaker = "ANNOUNCER"
     role: TurnRole
     origin: Origin
     verified_by: VerifiedBy = None
 
-    text: str = Field(description="parts가 있으면 코드가 조합한 결과")
-    parts: BridgeParts | None = None
+    text: str
 
     fact_ids: list[str] = Field(
-        default_factory=list, description="ANSWER가 근거로 삼은 카드"
+        default_factory=list, description="이 문단이 근거로 삼은 팩트카드 (P3)"
     )
-    premise_fact_ids: list[str] = Field(
-        default_factory=list, description="질문 턴이 전제로 말해버린 사실"
+    source_unit_ids: list[str] = Field(
+        default_factory=list,
+        description="이 문단이 그대로 옮긴 원문 문장 (P0, L3 발췌). 원문 대조를 다시 돌릴 수 있다",
     )
-    asks_about: list[str] = Field(
-        default_factory=list, description="이 질문이 실제로 묻는 사실"
-    )
-
-    render_group: str | None = Field(
-        default=None,
-        description="같은 화자가 연속하는 턴을 TTS에서 이어 붙이기 위한 묶음. "
-        "턴 자체는 쪼개진 채로 둔다 (브릿지만 재생성할 수 있어야 하므로)",
-    )
-
-    def leaks_answer(self) -> bool:
-        """ANSWER_LEAK — 질문이 자기가 묻는 바로 그 사실을 이미 말했는가.
-
-        앵커가 사실을 말하는 것 자체는 위반이 아니다 (레퍼런스 질문의 26%가 숫자를 담는다).
-        전제로 깐 사실과 묻는 사실이 겹칠 때만 위반이다. 코드로 판정된다.
-        """
-        return bool(set(self.premise_fact_ids) & set(self.asks_about))
 
 
 class Segment(BaseModel):
-    """꼭지 하나 = 기사 한 건에 대응하는 턴 묶음."""
+    """꼭지 하나 = 기사 한 건에 대응하는 문단 묶음."""
 
     segment_id: str = Field(description="S01")
     article_ref: str
     order: int
-    topic_label: str = Field(description="P4b가 다음 기사를 부를 이름. 제목 단어만 사용")
+    topic_label: str = Field(description="꼭지 이름. 기사 제목의 단어만 쓴다")
     topic_label_origin: str = "llm_shortened"
+    level: Level = Field(
+        default="L0",
+        description="폴백 사다리의 어느 단계에서 나왔는가. L0 초안 · L1 문단 재작성 · "
+        "L2 문장 삭제 · L3 원문 발췌",
+    )
     turns: list[Turn] = Field(default_factory=list)
 
     @property
-    def qa_pairs(self) -> int:
-        return sum(1 for t in self.turns if t.role == "ANSWER")
+    def paragraphs(self) -> list[Turn]:
+        return [t for t in self.turns if t.role == "NEWS"]
 
 
 class EpisodeScript(BaseModel):
-    """P4c 출력 = J2 입력 = P5 입력."""
+    """P4 출력 = P5 입력."""
 
     episode_id: str
     run_id: str
@@ -124,5 +83,5 @@ class EpisodeScript(BaseModel):
         return out
 
     def unverified(self) -> list[Turn]:
-        """J2가 하드 게이트를 걸어야 하는 턴 — 아직 아무도 안 본 문장."""
+        """아무도 통과시키지 않은 턴. 조립이 끝난 대본에는 없어야 한다."""
         return [t for t in self.all_turns() if t.verified_by is None]

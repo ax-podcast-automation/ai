@@ -12,11 +12,11 @@
       p0/articles/{ref}.json
       p1/facts/{ref}.json
       p3/script/{ref}.json          p3/attempts/{ref}/{n}.json
+      p3/checks/{ref}/{n}.json      p3/fallback/{ref}/{L2,L3}.json
       j1/{ref}/attempt_{n}.json
-      p4/episode_merged.json        p4/bridges/{turn_uid}.json
-      j2/gate.json                  j2/report.json
+      p4/episode_merged.json
       p5/episode_normalized.json
-      tts/{turn_uid}.mp3            tts/episode.mp3
+      tts/{clip_id}.wav             tts/episode.mp3
       meta.json
 """
 
@@ -89,8 +89,9 @@ class ArtifactStore:
     def merged(self) -> tuple[str, ...]:
         return ("p4", "episode_merged.json")
 
-    def bridge(self, turn_uid: str) -> tuple[str, ...]:
-        return ("p4", "bridges", f"{turn_uid}.json")
+    def fallback(self, ref: str, level: str) -> tuple[str, ...]:
+        """폴백 사다리 L2·L3 결과. 들어보다 "이 꼭지는 원문인가"를 바로 확인한다."""
+        return ("p3", "fallback", ref, f"{level}.json")
 
     def normalized(self) -> tuple[str, ...]:
         return ("p5", "episode_normalized.json")

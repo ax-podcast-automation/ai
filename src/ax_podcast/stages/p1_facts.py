@@ -44,6 +44,8 @@ from ..contracts import Article, FactCard, FactSet
 from ..providers import LLMProvider, LLMRequest
 from ..salience import SalienceReport, SalienceScorer, apply_salience
 from ..text import names
+from ..text.autofix import QUOTE_STYLE, normalize_quote_style  # noqa: F401
+from ..text.dates import broadcast_form
 from ..text.jsonish import parse_object
 
 #: 카드와 원문을 대조할 때 쓰는 숫자 토큰. `20.7` `3,247` `85` `2026`
@@ -99,6 +101,10 @@ class ExtractionReport:
     #: 계약을 통과하지 못해 버린 카드. (본문 일부, 이유)
     #: 조용히 버리면 그 사실이 방송에서 사라진 것을 아무도 모른다.
     invalid_cards: list[tuple[str, str]] = field(default_factory=list)
+    #: 날짜가 아니라서 absolute_dates 에서 뺀 값. (본문 일부, 값) — 카드는 살린다.
+    dropped_dates: list[tuple[str, str]] = field(default_factory=list)
+    #: 기사 시점의 예정·계획인데 방송일에는 이미 지난 카드. 뺐다. (본문 일부, 날짜)
+    stale_future: list[tuple[str, str]] = field(default_factory=list)
     #: 어느 모델·어느 프롬프트 버전의 출력인가. 캘리브레이션 라벨이 여기 묶인다.
     model: str | None = None
     prompt_digest: str | None = None
@@ -187,6 +193,47 @@ def verify(article: Article, facts: FactSet, broadcast_date: date) -> Extraction
         " ".join(c.speaker or "" for c in facts.cards), abbrev
     )
     return report
+
+
+#: 기사 시점에 앞으로의 일을 말하는 서술. `열린 경기`(과거 관형형)는 걸리지 않는다.
+FUTURE_TENSE = re.compile(
+    r"예정|계획|방침|앞두|펼친다|펼칠|열린다|열릴|치른다|치를|진행한다|진행될|개최한다|개최될"
+)
+
+
+#: 카드 문장 속 정확한 날짜와 연도. P1 은 날짜를 `2026년 11월 7일` 로 쓴다.
+_TEXT_FULL_DATE = re.compile(r"(\d{4})년\s*(\d{1,2})월\s*(\d{1,2})일")
+_TEXT_YEAR = re.compile(r"(\d{4})년")
+
+
+def drop_stale_future(facts: FactSet, broadcast: date) -> tuple[FactSet, list[tuple[str, str]]]:
+    """기사 시점의 예정·계획인데 그 날짜가 방송일보다 앞서면 카드를 뺀다.
+
+    실측(농구 플레이오프, 기사 11/4 · 방송 11/26): "다가오는 7일 성균관대를 상대로 펼칠
+    결승 진출전" 이 대본에서 "지난 7일 … 펼칩니다" 가 됐다. 날짜는 방송일 기준으로 맞게
+    바뀌었지만 일은 이미 일어났고, 결과를 우리는 모른다. 카드에 적힌 대로라 J1 도 못 잡는다.
+
+    근거는 **카드 문장 속 날짜**다. 날짜 칸은 보조 정보라 발표일 같은 다른 날짜가 섞인다.
+    문장에 정확한 날짜가 있고 전부 방송일 이전이며, 방송일 이후를 가리키는 연도가 없을
+    때만 뺀다 ("10월 29일 발표 … 2027년 도입 예정" 은 남는다).
+    """
+    keep, dropped = [], []
+    for card in facts.cards:
+        if not FUTURE_TENSE.search(card.text):
+            keep.append(card)
+            continue
+        days = []
+        for m in _TEXT_FULL_DATE.finditer(card.text):
+            try:
+                days.append(date(int(m[1]), int(m[2]), int(m[3])))
+            except ValueError:
+                continue
+        years = [int(y) for y in _TEXT_YEAR.findall(card.text)]
+        if days and max(days) < broadcast and max(years) <= broadcast.year:
+            dropped.append((card.text[:60], max(days).isoformat()))
+            continue
+        keep.append(card)
+    return FactSet(article_ref=facts.article_ref, cards=keep), dropped
 
 
 def is_outlook_sentence(text: str) -> bool:
@@ -314,14 +361,7 @@ def _clean_speaker(raw: object) -> str | None:
 #: 방송 표기는 작은따옴표로 통일한다 (R-FACT-03). 카드 text 가 기사의 큰따옴표를
 #: 그대로 들고 오면 하류의 결정론 검사가 카드 때문에 걸린다 — 공급자가 금지된 것을
 #: 공급하는 셈이다. 여기서 한 번 치우면 그 계열이 전부 사라진다.
-QUOTE_STYLE = {"“": "'", "”": "'", "‘": "'", "’": "'", '"': "'"}
-
-
-def normalize_quote_style(text: str) -> str:
-    """카드 본문의 따옴표를 작은따옴표로. 글자는 건드리지 않는다."""
-    for source, target in QUOTE_STYLE.items():
-        text = text.replace(source, target)
-    return text
+#: 표는 `text/autofix.py` 에 하나만 둔다 — P3 대본 자동 수정과 같은 기준이어야 한다.
 
 
 def _clean_quote(raw: object) -> str | None:
@@ -342,6 +382,33 @@ def _reason(exc: Exception) -> str:
             msg = str(errors[0].get("msg", "")).removeprefix("Value error, ")
             return msg or str(exc).splitlines()[0]
     return str(exc).splitlines()[0]
+
+
+#: absolute_dates 가 받는 형태. 연도만(`2027`)·학기(`2027년 1학기`)는 날짜가 아니다.
+ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _clean_dates(raw: dict, report: ExtractionReport) -> list[date]:
+    """날짜가 아닌 값은 날짜 칸에서만 뺀다. 카드는 살린다.
+
+    실측(그로우쿠, 2026-11-26): 모델이 "2027년 1학기부터 도입" 카드의 absolute_dates 에
+    연도·학기를 넣었고, 계약 검사가 **카드 전체**를 버려 기사의 핵심 사실이 대본에서
+    사라졌다. 날짜 칸은 상대 날짜 계산용 보조 정보이고, 사실은 text 에 있다.
+    """
+    values = raw.get("absolute_dates") or []
+    if not isinstance(values, list):
+        values = [values]
+    out: list[date] = []
+    for value in values:
+        text = str(value).strip()
+        if isinstance(value, str) and ISO_DATE.match(text):
+            try:
+                out.append(date.fromisoformat(text))
+                continue
+            except ValueError:
+                pass
+        report.dropped_dates.append((str(raw.get("text", ""))[:60], text))
+    return out
 
 
 def build_cards(
@@ -375,7 +442,7 @@ def build_cards(
                     source_unit_ids=_normalize_unit_ids(
                         raw.get("source_unit_ids"), article.article_ref, known
                     ),
-                    absolute_dates=raw.get("absolute_dates") or [],
+                    absolute_dates=_clean_dates(raw, report),
                 )
             )
         except (ValidationError, ValueError) as e:
@@ -426,7 +493,20 @@ def extract(
 
     # 결정론 후처리. 여기가 P1의 유일한 관측 지점이다.
     merged = verify(article, facts, broadcast_date)
+    # 기사 시점의 예정인데 방송일에 이미 지난 것은 뺀다 — "지난 7일 … 펼칩니다".
+    facts, merged.stale_future = drop_stale_future(facts, broadcast_date)
+
+    # 검증은 기사 기준 절대 날짜로 끝냈다. 이제 방송에서 말할 형태로 바꾼다 — P3 와 J1 이
+    # 같은 카드를 보므로 판정 근거가 어긋나지 않는다 (`지난 4일`, `내년 1학기`).
+    facts = FactSet(
+        article_ref=facts.article_ref,
+        cards=[
+            c.model_copy(update={"text": broadcast_form(c.text, broadcast_date)})
+            for c in facts.cards
+        ],
+    )
     merged.invalid_cards = report.invalid_cards
+    merged.dropped_dates = report.dropped_dates
     merged.skipped_outlook = report.skipped_outlook
     merged.model = response.model
     merged.prompt_digest = prompts.digest(prompt_name)

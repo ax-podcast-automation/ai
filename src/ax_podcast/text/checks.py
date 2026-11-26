@@ -22,6 +22,9 @@ class Finding:
     code: str
     turn_uid: str
     detail: str
+    #: 문제가 된 글자 그대로. 있으면 L2 가 그 글자가 든 문장을 지울 수 있다.
+    #: 문장으로 짚을 수 없는 위반(귀속 누락 등)은 None 이고, L2 를 건너뛴다.
+    span: str | None = None
 
 
 def check_charset(turn_uid: str, text: str) -> list[Finding]:
@@ -29,13 +32,16 @@ def check_charset(turn_uid: str, text: str) -> list[Finding]:
     hits = HANJA.findall(text)
     if not hits:
         return []
-    return [Finding("CHARSET_HANJA", turn_uid, f"한자 {len(hits)}자: {''.join(hits)}")]
+    return [
+        Finding("CHARSET_HANJA", turn_uid, f"한자 {len(hits)}자: {''.join(hits)}", span=hit)
+        for hit in dict.fromkeys(hits)
+    ]
 
 
 def check_quote_style(turn_uid: str, text: str) -> list[Finding]:
     """직접 인용은 작은따옴표로 통일한다. 큰따옴표는 QUOTE_ALTERED 대조를 흐린다."""
-    if DOUBLE_QUOTE.search(text):
-        return [Finding("QUOTE_STYLE", turn_uid, "큰따옴표 사용")]
+    if m := DOUBLE_QUOTE.search(text):
+        return [Finding("QUOTE_STYLE", turn_uid, "큰따옴표 사용", span=m.group(0))]
     return []
 
 
@@ -57,29 +63,7 @@ def check_name_introduction(turns: list[tuple[str, str]]) -> list[Finding]:
                         "NAME_NOT_INTRODUCED",
                         uid,
                         f"`{surname} {title}` 앞에 풀네임 소개가 없음",
+                        span=f"{surname} {title}",
                     )
                 )
     return findings
-
-
-def check_bridge_not_question(turn_uid: str, text: str) -> list[Finding]:
-    """브릿지의 recap/bridge 파트는 질문으로 끝나지 않는다.
-
-    질문은 headline 다음의 question 파트가 담당한다 (P3 소관).
-    """
-    if text.rstrip().endswith("?"):
-        return [Finding("BRIDGE_ENDS_QUESTION", turn_uid, "브릿지가 물음표로 끝남")]
-    return []
-
-
-def check_no_causal_bridge(turn_uid: str, text: str) -> list[Finding]:
-    """두 꼭지 사이 인과관계 주장 금지.
-
-    원문에 없는 연결 논리를 앵커가 창작하는 것은 미묘한 FABRICATION이다.
-    허용: 전환(한편), 대비(반면), 범위 확장(~뿐만 아니라).
-    """
-    causal = ["때문에", "로 이어지면서", "으로 이어지면서", "이해하려면", "그 결과"]
-    hits = [c for c in causal if c in text]
-    if hits:
-        return [Finding("BRIDGE_CAUSAL", turn_uid, f"인과 표현: {', '.join(hits)}")]
-    return []
