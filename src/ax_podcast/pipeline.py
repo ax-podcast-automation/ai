@@ -126,6 +126,8 @@ class RunReport:
     plan: TTSPlan | None = None
     #: 소리를 만들었는가. `--audio` 없이 돌면 None 이다.
     tts_result: object | None = None
+    #: 문장별 재생 시각 (`tts/timeline.json`). 소리를 만들었을 때만 있다.
+    timeline: object | None = None
     meta: RunMeta | None = None
     stopped_reason: str | None = None
 
@@ -155,6 +157,8 @@ class RunReport:
             bits.append(f"TTS {self.plan.summary()}")
         if self.tts_result is not None:
             bits.append(self.tts_result.summary())
+        if self.timeline is not None:
+            bits.append(self.timeline.summary())
         return " · ".join(bits)
 
 
@@ -646,6 +650,14 @@ def run_episode(
             target_lufs=float(config.tts.get("target_lufs", TARGET_LUFS)),
             peak_ceiling_db=float(config.tts.get("peak_ceiling_db", PEAK_CEILING_DB)),
         )
+        if report.tts_result.rendered:
+            from .tts.timeline import build_timeline
+
+            # 시각은 읽은 글(P5)로 잡고, 화면에는 쓴 글(P5 이전)을 보여준다.
+            report.timeline = build_timeline(
+                report.plan, report.tts_result.clip_audio, normalized, shown=assembled
+            )
+            store.write_json(report.timeline.to_json(), "tts", "timeline.json")
     return _finish(normalized, report, manifest, store, providers)
 
 
