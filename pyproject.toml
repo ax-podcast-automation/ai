@@ -38,6 +38,15 @@ tts = [
     # 없으면 RMS 폴백으로 클립만 맞춘다 (tts/loudness.py).
     "pyloudnorm>=0.1.1",
 ]
+# TTS 를 Modal 클라우드 GPU 로 보낼 때 (`tts.backend: modal`). torch·qwen-tts 가 없다 —
+# 합성은 원격(deploy/modal_tts.py)이 하고, 이 기계는 음량 맞추기와 이어 붙이기만 한다.
+tts-remote = [
+    "modal>=1.0",
+    "numpy",
+    "soundfile>=0.13",
+    "soxr>=0.5",
+    "pyloudnorm>=0.1.1",
+]
 
 [project.scripts]
 ax-podcast = "ax_podcast.cli:main"
