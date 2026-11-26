@@ -44,6 +44,11 @@ from ..contracts import (
 from ..providers import LLMProvider, LLMRequest
 from ..text.jsonish import parse_object
 
+#: 판정 한 번의 출력 상한. 사고 토큰도 여기에 들어간다 — Claude Opus 5.5 는 adaptive
+#: thinking 을 끌 수 없고 심판은 effort high 로 돈다. 4096 이면 사고가 길 때 판정 JSON 이
+#: 잘려 파싱에 실패하고, 그 기사는 원문 발췌(L3)로 떨어진다. 판정 문항과는 무관한 값이다.
+J1_MAX_TOKENS = 16000
+
 #: 판정 대상이 아닌 턴. 고정 문구는 코드가 넣었으므로 검증할 것이 없다.
 SKIP_ROLES = frozenset({"OPENING", "TRANSITION", "CLOSING"})
 
@@ -201,7 +206,7 @@ def judge_turn(
             prompt=prompt,
             cache_prefix=prefix if prefix is not None else cache_prefix(facts),
             json_mode=True,
-            max_tokens=4096,
+            max_tokens=J1_MAX_TOKENS,
         )
     )
     return parse_answers(parse_object(response.text)), response
