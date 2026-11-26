@@ -215,13 +215,18 @@ def render(
     waves: list = []
     clip_dir = out / "tts"
     episode_rate: int | None = None
+    jobs = [(clip.text, refs[clip.speaker], clip.speaker) for clip in plan.clips]
     try:
-        for clip in plan.clips:
+        # 원격 합성기(modal_remote)는 클립을 한꺼번에 받아 여러 GPU 에 나눠 돌린다.
+        # 결과는 계획 순서대로 하나씩 온다 — 받는 대로 써야 중간 실패에도 앞 클립이 남는다.
+        if hasattr(cloner, "synthesize_many"):
+            stream = cloner.synthesize_many(jobs)
+        else:
+            stream = (cloner.synthesize(t, r, speaker=s) for t, r, s in jobs)
+        # strict: 원격이 클립을 덜 돌려주면 조용히 짧은 에피소드가 되지 않게 실패로 본다.
+        for clip, (wav, sample_rate) in zip(plan.clips, stream, strict=True):
             path = clip_dir / f"{clip.clip_id}.wav"
             path.parent.mkdir(parents=True, exist_ok=True)
-            wav, sample_rate = cloner.synthesize(
-                clip.text, refs[clip.speaker], speaker=clip.speaker
-            )
             wav = np.asarray(wav, dtype="float32").reshape(-1)
             if episode_rate is None:
                 episode_rate = sample_rate
@@ -289,7 +294,21 @@ def voices_from_config(tts: dict, root: Path | str = ".") -> dict[str, str]:
     }
 
 
-def cloner_from_config(tts: dict) -> QwenVoiceCloner:
+def cloner_from_config(tts: dict):
+    """`tts.backend` — local(기본, 이 기계의 GPU/CPU) 또는 modal(Modal 클라우드 GPU)."""
+    backend = tts.get("backend", "local")
+    if backend == "modal":
+        from .modal_remote import DEFAULT_APP, ModalVoiceCloner
+
+        return ModalVoiceCloner(
+            model=tts.get("model", DEFAULT_MODEL),
+            language=tts.get("language", DEFAULT_LANGUAGE),
+            x_vector_only_mode=tts.get("x_vector_only_mode", True),
+            ref_texts=tts.get("ref_texts") or {},
+            app_name=tts.get("modal_app", DEFAULT_APP),
+        )
+    if backend != "local":
+        raise ValueError(f"tts.backend 는 local 또는 modal 이어야 합니다: {backend!r}")
     return QwenVoiceCloner(
         model=tts.get("model", DEFAULT_MODEL),
         language=tts.get("language", DEFAULT_LANGUAGE),
